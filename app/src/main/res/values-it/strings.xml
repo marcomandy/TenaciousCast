@@ -31,4 +31,11 @@
     <string name="error_not_found">La condivisione, la cartella o il file non esiste.</string>
     <string name="error_read_only">Il disco non consente la scrittura.</string>
     <string name="error_other">Il disco ha segnalato un errore. Il log contiene i dettagli.</string>
+    <string name="search_drives">Cerca nella rete</string>
+    <string name="searching">Ricerca dei dischi…</string>
+    <string name="no_drives_found">Nessun disco SMB1 trovato. Puoi scrivere l\'indirizzo.</string>
+    <string name="found_on">%1$s · %2$s</string>
+    <string name="needs_password">%1$s · richiede una password</string>
+    <string name="show_shares">Mostra condivisioni</string>
+    <string name="no_shares">Il disco non ha condivisioni visibili.</string>
 </resources>

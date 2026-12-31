@@ -32,4 +32,11 @@
     <string name="error_not_found">The share, folder or file does not exist.</string>
     <string name="error_read_only">The drive does not permit writes.</string>
     <string name="error_other">The drive reported an error. The log contains the details.</string>
+    <string name="search_drives">Search the network</string>
+    <string name="searching">Search for drives…</string>
+    <string name="no_drives_found">No SMB1 drives found. You can type the address.</string>
+    <string name="found_on">%1$s · %2$s</string>
+    <string name="needs_password">%1$s · needs a password</string>
+    <string name="show_shares">Show shares</string>
+    <string name="no_shares">The drive has no visible shares.</string>
 </resources>

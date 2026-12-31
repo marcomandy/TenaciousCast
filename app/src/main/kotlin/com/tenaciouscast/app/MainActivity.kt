@@ -59,7 +59,7 @@ private fun Navigation(app: App) {
                 )
             }
             entry<DriveFormKey> { key ->
-                DriveFormScreen(viewModel { DriveFormViewModel(app.drives, key.id) }, isNew = key.id == null, onBack = back)
+                DriveFormScreen(viewModel { DriveFormViewModel(app.drives, app.discovery, key.id) }, isNew = key.id == null, onBack = back)
             }
             entry<FolderKey> { key ->
                 FolderScreen(

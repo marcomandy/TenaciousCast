@@ -134,13 +134,30 @@ interface NetworkSource {
 
 - **Protocol:** with jcifs 2.1.x, set `jcifs.smb.client.minVersion` and `maxVersion` to `SMB1`. The same library also supports SMB 2. SMB 2 is the first natural extension.
 - **Open for reads:** jcifs makes an empty file when `openRandomAccess("r")` opens a file that does not exist. First open an input stream without the permission to delete. Then open the file for random access.
-- **Address:** use the IP address or the DNS name. Do not use NetBIOS discovery. It is slow and unreliable on Android.
+- **Address:** use the IP address or the DNS name to connect. Do not use NetBIOS names to connect. They are slow and unreliable on Android.
 - **Read-ahead:** use a 32 MB buffer for each HTTP response. Fill it with 2 parallel reads on separate connections. In phase 0, 4 connections added little speed.
 - **Seek:** a seek clears the buffer and cancels pending reads. jcifs cannot stop a read that is in progress. Thus the app lets the current block (512 KB) finish and discards it.
 - **Errors:** use a 10 s timeout for each read. At the first error, close the connection, open a new one and read the same block again. The HTTP server gets the error only after 30 s of retries.
 - **Credentials:** encrypt the user name and password with an Android Keystore key (AES-GCM). Never write them to logs. Also support guest access.
 
 SMB1 does not encrypt traffic and is an obsolete protocol. The app accepts only private network addresses. It shows a warning at the first connection.
+
+### Drive discovery
+
+The user does not have to know the address, the port or the share name. The Add drive form searches the network and shows the shares that it finds. One tap fills in the form.
+
+1. Get the IPv4 address of the phone on Wi-Fi or Ethernet. Never scan a mobile network or a VPN.
+2. Try a TCP connection to port 445 of each address in the same /24 network. Use 64 parallel connections and a timeout of 1 s.
+3. For each address that replies, ask for the server name with a direct NetBIOS status query (UDP port 137). The name is only a label.
+4. List the shares with guest access. Do not show hidden shares (`$` at the end) and printers.
+5. If the drive refuses guest access, show the drive. The user types the user name and password, then taps "Show shares".
+
+- jcifs needs `ipcSigningEnforced=false` to list shares for a guest. One share that refuses access must not remove the others from the list.
+- Do not show a device that does not accept SMB1. Write the cause to the log.
+- The search starts when the user opens the form for a new drive. The user can also start it again, or type all values.
+- Direct connections do not need multicast. Thus a router that filters multicast does not stop this search.
+- A drive on a different port or in a different network needs manual entry.
+- The search uses the `DriveDiscovery` interface in `:core`. The UI does not know the protocol.
 
 ### HTTP server
 
@@ -543,7 +560,7 @@ Daily use goes through Home, Series, Movies and Control. Folders is for content 
 | Series detail | Seasons with progress, episodes with status, next episode, "mark as watched" commands |
 | Movies | Filters: In progress, Watched, Not started, All. Collections as expandable groups. |
 | Folders | Free browsing of the drives, also outside the roots |
-| Drives | Saved drives. Add, change or remove a drive, with a connection test. Movie and series roots. |
+| Drives | Saved drives. Search the network for drives. Add, change or remove a drive, with a connection test. Movie and series roots. |
 | Control | Title, position, play/pause, ±10 s, next, Chromecast picker, recovery status in plain words |
 | Settings | Movie and series roots, audio and subtitle language, autoplay, cache size, Dolby audio for each device |
 | Diagnostics | Permissions and battery optimization, drive speed, Chromecast discovery, uncertain matches, logs |
@@ -644,8 +661,8 @@ Phase 0 decides if the project is possible. It is throwaway code with a minimal 
 | Phase | Content | Exit criteria |
 | --- | --- | --- |
 | 0. Technical spikes | jcifs on SMB1, minimal HTTP server, playback on the Chromecast, screen off, FFmpeg speed, discovery and connection by IP, test lab scripts | An MP4 larger than 4 GB plays for 2 hours with the phone locked. Results are in `docs/FASE0.md`. |
-| 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens | Tests pass on Samba SMB1 and on `Range` reads. Results are in `docs/FASE1.md`. |
-| 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker | A compatible file plays to the end with the app closed |
+| 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens, drive discovery | Tests pass on Samba SMB1 and on `Range` reads. Results are in `docs/FASE1.md`. |
+| 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker, all discovery channels, `DirectCastGateway` | A compatible file plays to the end with the app closed |
 | 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab |
 | 4. Progress, queue and library | Progress files, movie and series library with filters and "mark as watched", "Continue watching", next episode | Test library gets the expected classification. Filters and "mark as watched" are correct. A series with 2 seasons plays in order. The position stays after reinstall. |
 | 5. Transcoding | Analysis, profiles of all models, FFmpeg, cache, preparation of the next video | A folder with mixed formats plays with no user action, on an H.264-only model and on a 4K model |

@@ -6,6 +6,8 @@ import com.tenaciouscast.app.drives.AesGcmCipher
 import com.tenaciouscast.app.drives.DriveRepository
 import com.tenaciouscast.app.drives.driveSettingsStore
 import com.tenaciouscast.app.drives.keystoreKey
+import com.tenaciouscast.app.drives.localHosts
+import com.tenaciouscast.smb.SmbDiscovery
 import com.tenaciouscast.smb.SmbNetworkSource
 
 class App : Application() {
@@ -16,6 +18,8 @@ class App : Application() {
             AppLog,
         ) { SmbNetworkSource(it, AppLog) }
     }
+
+    val discovery by lazy { SmbDiscovery(AppLog, { localHosts(this) }) }
 
     override fun onCreate() {
         super.onCreate()

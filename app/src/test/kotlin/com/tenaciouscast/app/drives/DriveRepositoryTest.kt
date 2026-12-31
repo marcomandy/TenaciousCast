@@ -3,7 +3,9 @@ package com.tenaciouscast.app.drives
 import com.tenaciouscast.app.ui.DriveFormViewModel
 import com.tenaciouscast.app.ui.FolderState
 import com.tenaciouscast.app.ui.FolderViewModel
+import com.tenaciouscast.core.DriveDiscovery
 import com.tenaciouscast.core.FakeNetworkSource
+import com.tenaciouscast.core.FoundDrive
 import com.tenaciouscast.core.ListLog
 import com.tenaciouscast.core.NetworkSource
 import com.tenaciouscast.core.SourceException
@@ -11,6 +13,7 @@ import com.tenaciouscast.core.SourceHealth
 import com.tenaciouscast.smb.SmbConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -49,6 +52,18 @@ class DriveRepositoryTest {
             object : NetworkSource by drive {
                 override suspend fun check() = health
             }
+        }
+    }
+
+    private val found = listOf(
+        FoundDrive("192.168.1.2", 445, "NAS", listOf("videos", "music")),
+        FoundDrive("192.168.1.3", 445, null, null),
+    )
+    private val discovery = object : DriveDiscovery {
+        override fun search() = found.asFlow()
+        override suspend fun shares(host: String, port: Int, user: String, password: String): List<String> {
+            if (user != "secret-user") throw SourceException.AccessDenied("test")
+            return listOf("$host/$port")
         }
     }
 
@@ -134,7 +149,7 @@ class DriveRepositoryTest {
 
     @Test
     fun theFormShowsTheWarningOnlyOnce() = runBlocking {
-        val first = DriveFormViewModel(repository, null)
+        val first = DriveFormViewModel(repository, discovery, null)
         assertFalse(first.form.value.canSave)
         first.edit { it.copy(host = " smb://192.168.1.2/ ", share = "/videos/") }
         first.save()
@@ -143,7 +158,7 @@ class DriveRepositoryTest {
         withTimeout(5000) { first.form.first { it.saved } }
         assertEquals("192.168.1.2", repository.drives.first().single().host)
         assertEquals("videos", repository.drives.first().single().share)
-        val second = DriveFormViewModel(repository, null)
+        val second = DriveFormViewModel(repository, discovery, null)
         second.edit { it.copy(host = "192.168.1.3", share = "a") }
         second.save()
         withTimeout(5000) { second.form.first { it.saved } }
@@ -154,7 +169,7 @@ class DriveRepositoryTest {
     fun theFormKeepsTheSavedPassword() = runBlocking {
         repository.acceptSmb1Warning()
         repository.testAndSave(input())
-        val model = DriveFormViewModel(repository, repository.drives.first().single().id)
+        val model = DriveFormViewModel(repository, discovery, repository.drives.first().single().id)
         withTimeout(5000) { model.form.first { it.hasSavedPassword } }
         assertEquals("", model.form.value.password)
         model.edit { it.copy(share = "new") }
@@ -163,6 +178,36 @@ class DriveRepositoryTest {
         val saved = repository.drives.first().single()
         assertEquals("new", saved.share)
         assertEquals("secret-password", repository.credentials(saved)!!.password)
+    }
+
+    @Test
+    fun aFoundShareFillsInTheForm() = runBlocking {
+        val model = DriveFormViewModel(repository, discovery, null)
+        withTimeout(5000) { model.search.first { it.done } }
+        assertEquals(found, model.search.value.drives)
+        model.select(found[0], "music")
+        assertTrue(model.form.value.canSave)
+        assertEquals("music", model.form.value.share)
+        model.select(found[1], null)
+        assertFalse(model.form.value.guest)
+        assertFalse(model.form.value.canConnect)
+    }
+
+    @Test
+    fun showsTheSharesOnlyAfterTheWarning() = runBlocking {
+        val model = DriveFormViewModel(repository, discovery, null)
+        model.select(found[1], null)
+        model.edit { it.copy(user = "secret-user", password = "secret-password") }
+        model.showShares()
+        withTimeout(5000) { model.form.first { it.askWarning } }
+        assertNull(model.form.value.shares)
+        model.answerWarning(true)
+        val form = withTimeout(5000) { model.form.first { it.shares != null } }
+        assertEquals(listOf("192.168.1.3/445"), form.shares)
+        assertFalse(form.saved)
+        model.edit { it.copy(user = "other") }
+        model.showShares()
+        assertTrue(withTimeout(5000) { model.form.first { it.error != null } }.error is SourceException.AccessDenied)
     }
 
     @Test

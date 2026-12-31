@@ -114,7 +114,7 @@ class SmbNetworkSource(private val config: SmbConfig, private val log: Log) : Ne
 }
 
 /** The caller must use `Dispatchers.IO`. */
-private inline fun <T> convertErrors(writes: Boolean = false, block: () -> T): T = try {
+internal inline fun <T> convertErrors(writes: Boolean = false, block: () -> T): T = try {
     block()
 } catch (e: CancellationException) {
     throw e
@@ -161,7 +161,7 @@ private class SmbReader(private val connection: SmbConnection, private val path:
 }
 
 /** One jcifs context has its own transport pool. Thus each instance has its own TCP connection. */
-private class SmbConnection(private val config: SmbConfig, private val log: Log) {
+internal class SmbConnection(private val config: SmbConfig, private val log: Log) {
     private var base: CIFSContext? = null
     private var root: SmbFile? = null
 
@@ -172,15 +172,22 @@ private class SmbConnection(private val config: SmbConfig, private val log: Log)
     }
 
     private fun connect(): SmbFile {
-        val address = PrivateAddress.resolve(config.host).hostAddress.substringBefore('%')
         if (config.share.isEmpty() || config.share.any { it in "/\\" }) {
             throw SourceException.NotFound("The share name is not valid")
         }
+        return login("${config.share}/")
+    }
+
+    /** The parent of all shares. */
+    fun server(): SmbFile = login("")
+
+    private fun login(path: String): SmbFile {
+        val address = PrivateAddress.resolve(config.host).hostAddress.substringBefore('%')
         val host = if (':' in address) "[$address]" else address
         val context = BaseContext(PropertyConfiguration(PROPERTIES)).also { base = it }
         val login = if (config.user.isEmpty()) context.withGuestCrendentials()
         else context.withCredentials(NtlmPasswordAuthenticator(null, config.user, config.password))
-        return SmbFile("smb://$host:${config.port}/${config.share}/", login)
+        return SmbFile("smb://$host:${config.port}/$path", login)
     }
 
     fun close() {
@@ -205,6 +212,8 @@ private class SmbConnection(private val config: SmbConfig, private val log: Log)
             setProperty("jcifs.smb.client.maxVersion", "SMB1")
             setProperty("jcifs.resolveOrder", "DNS")
             setProperty("jcifs.smb.client.dfs.disabled", "true")
+            // A guest session cannot sign. With the default value, jcifs cannot list the shares for a guest.
+            setProperty("jcifs.smb.client.ipcSigningEnforced", "false")
             setProperty("jcifs.smb.client.connTimeout", "10000")
             setProperty("jcifs.smb.client.responseTimeout", "10000")
             setProperty("jcifs.smb.client.soTimeout", "35000")

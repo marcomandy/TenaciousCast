@@ -52,6 +52,10 @@ The test lab lets you run device tests yourself. See "Test lab" in `docs/DESIGN.
 - At the end of each test, restore Wi-Fi, battery state and screen settings.
 - If `adb` disconnects after a Wi-Fi test, run `adb connect` again before you continue.
 
+## Private data
+
+- `CLAUDE.local.md` contains the private data of the home network and the real drive. Git ignores it. Never copy its values to a commit.
+
 ## Commands
 
 Build and test on the PC. Set `JAVA_HOME` to a JDK 17 or later. Set `sdk.dir` in `local.properties`.

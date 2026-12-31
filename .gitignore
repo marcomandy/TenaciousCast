@@ -8,3 +8,6 @@ local.properties
 # Test lab photos show the home of the user. Keep them out of the repository.
 docs/test-reports/*.jpg
 docs/test-reports/*.png
+
+# Private notes about the home network of the user. Never commit this file.
+CLAUDE.local.md
