@@ -1,6 +1,7 @@
-package com.tenaciouscast.app
+package com.tenaciouscast.app.lab
 
 import android.content.Context
+import com.tenaciouscast.app.AppLog
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -81,8 +82,8 @@ class CastController private constructor(private val castContext: CastContext, c
     fun stopScan() = router.removeCallback(routes)
 
     /** Connects to the device with the name [device]. Then loads [url]. */
-    fun play(device: String, url: String, title: String, loadId: Int) {
-        pendingLoad = { load(url, title, loadId) }
+    fun play(device: String, url: String, type: String, title: String, loadId: Int) {
+        pendingLoad = { load(url, type, title, loadId) }
         val current = castContext.sessionManager.currentCastSession
         if (current?.isConnected == true && current.castDevice?.friendlyName == device) {
             connected(current, "SESSION_ALREADY_OPEN")
@@ -105,7 +106,7 @@ class CastController private constructor(private val castContext: CastContext, c
             val device = CastDevice.getFromBundle(route.extras) ?: return@mapNotNull null
             // Audio-only devices and groups cannot show video.
             if (!device.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT)) return@mapNotNull null
-            route to (device.friendlyName ?: route.name)
+            route to device.friendlyName
         }
         val names = found.map { it.second }.distinct().sorted()
         if (names != devices.value) {
@@ -126,11 +127,11 @@ class CastController private constructor(private val castContext: CastContext, c
         pendingLoad = null
     }
 
-    private fun load(url: String, title: String, loadId: Int) {
+    private fun load(url: String, type: String, title: String, loadId: Int) {
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply { putString(MediaMetadata.KEY_TITLE, title) }
         val info = MediaInfo.Builder(url)
             .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
-            .setContentType("video/mp4")
+            .setContentType(type)
             .setMetadata(metadata)
             .build()
         val request = MediaLoadRequestData.Builder()

@@ -1,14 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="hint_url">Indirizzo SMB del file MP4</string>
-    <string name="hint_user">Nome utente (vuoto per ospite)</string>
-    <string name="hint_password">Password</string>
-    <string name="play">Riproduci</string>
-    <string name="stop">Ferma</string>
-    <string name="speed_test">Prova velocità</string>
-    <string name="battery">Consenti funzionamento in background</string>
-    <string name="no_device">Ricerca Chromecast…</string>
-    <string name="status">Servizio: %1$s\nVelocità lettura SMB: %2$s MB/s\nByte letti da SMB: %3$s MB\nByte serviti: %4$s MB\nChromecast: %5$s\nPosizione: %6$s / %7$s\nProva velocità: %8$s\nUltimo errore: %9$s</string>
-    <string name="notification_channel">Riproduzione</string>
-    <string name="notification_text">%1$s · %2$s</string>
+    <string name="drives">Unità</string>
+    <string name="add_drive">Aggiungi unità</string>
+    <string name="edit_drive">Modifica unità</string>
+    <string name="remove_drive">Rimuovi unità</string>
+    <string name="remove_drive_text">Rimuovere “%1$s” da questo telefono? I file sul disco non cambiano.</string>
+    <string name="remove">Rimuovi</string>
+    <string name="cancel">Annulla</string>
+    <string name="close">Chiudi</string>
+    <string name="back">Indietro</string>
+    <string name="continue_">Continua</string>
+    <string name="no_drives">Non ci sono unità. Tocca + per aggiungerne una.</string>
+    <string name="host">Indirizzo IP o nome</string>
+    <string name="port">Porta</string>
+    <string name="share">Nome della condivisione</string>
+    <string name="guest">Accesso ospite</string>
+    <string name="user">Nome utente</string>
+    <string name="password">Password</string>
+    <string name="keep_password">Password (vuota: non cambia)</string>
+    <string name="test_and_save">Prova e salva</string>
+    <string name="testing">Prova di connessione…</string>
+    <string name="smb1_title">SMB1 non è sicuro</string>
+    <string name="smb1_text">SMB1 non cifra i dati. Usalo solo in una rete domestica privata di cui ti fidi.</string>
+    <string name="read_again">Rileggi</string>
+    <string name="try_again">Riprova</string>
+    <string name="empty_folder">Qui non ci sono cartelle o video.</string>
+    <string name="file_details">Dimensione: %1$s\nData: %2$s\nPercorso: %3$s</string>
+    <string name="error_unreachable">Il disco non risponde. Controlla indirizzo, porta e Wi-Fi.</string>
+    <string name="error_access_denied">Il disco ha rifiutato l\'accesso. Controlla nome utente e password. L\'indirizzo deve essere in una rete privata.</string>
+    <string name="error_not_found">La condivisione, la cartella o il file non esiste.</string>
+    <string name="error_read_only">Il disco non consente la scrittura.</string>
+    <string name="error_other">Il disco ha segnalato un errore. Il log contiene i dettagli.</string>
 </resources>

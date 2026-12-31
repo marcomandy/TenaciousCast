@@ -1,169 +1,74 @@
 package com.tenaciouscast.app
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.app.Activity
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
-import android.text.InputType
-import android.view.View
-import android.view.WindowInsets
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import java.util.Locale
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import com.tenaciouscast.app.ui.AppTheme
+import com.tenaciouscast.app.ui.DriveFormScreen
+import com.tenaciouscast.app.ui.DriveFormViewModel
+import com.tenaciouscast.app.ui.DrivesScreen
+import com.tenaciouscast.app.ui.FolderScreen
+import com.tenaciouscast.app.ui.FolderViewModel
+import com.tenaciouscast.core.RemotePath
+import kotlinx.serialization.Serializable
 
-/**
- * Minimal phase 0 screen. The test lab can also start an action with intent extras:
- * `action` (play, test or stop), `url`, `user`, `password`, `device`, `connections`.
- */
-class MainActivity : Activity() {
-    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var url: EditText
-    private lateinit var user: EditText
-    private lateinit var password: EditText
-    private lateinit var devices: Spinner
-    private lateinit var status: TextView
-    private lateinit var battery: Button
-    private var cast: CastController? = null
+@Serializable
+data object DrivesKey : NavKey
 
+@Serializable
+data class DriveFormKey(val id: String?) : NavKey
+
+@Serializable
+data class FolderKey(val driveId: String, val title: String, val path: String) : NavKey
+
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildScreen()
-        val saved = getPreferences(MODE_PRIVATE)
-        url.setText(saved.getString("url", "smb://192.168.1.103:1445/videos/"))
-        user.setText(saved.getString("user", ""))
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        if (savedInstanceState == null) handleAction(intent)
+        enableEdgeToEdge()
+        val app = application as App
+        setContent { AppTheme { Navigation(app) } }
     }
+}
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleAction(intent)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        scope.launch { statusFlow.collect(::show) }
-        val power = getSystemService(PowerManager::class.java)
-        battery.visibility = if (power.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
-        CastController.get(
-            this,
-            ready = { controller ->
-                cast = controller
-                controller.startScan()
-                scope.launch { controller.devices.collect(::showDevices) }
-            },
-            failed = { AppLog.error("Cast SDK is not available", it) },
-        )
-    }
-
-    override fun onStop() {
-        scope.cancel()
-        // The service needs the scan until the session starts.
-        if (statusFlow.value.service == "IDLE") cast?.stopScan()
-        super.onStop()
-    }
-
-    private fun handleAction(intent: Intent) {
-        val action = intent.getStringExtra("action") ?: return
-        when (action) {
-            "stop" -> stopService(Intent(this, PlaybackService::class.java))
-            "play" -> start(PlaybackService.ACTION_PLAY, intent)
-            "test" -> start(PlaybackService.ACTION_TEST, intent)
-        }
-    }
-
-    private fun start(action: String, extras: Intent? = null) {
-        val request = Intent(this, PlaybackService::class.java).setAction(action)
-        if (extras != null) {
-            extras.extras?.let(request::putExtras)
-        } else {
-            getPreferences(MODE_PRIVATE).edit()
-                .putString("url", url.text.toString()).putString("user", user.text.toString()).apply()
-            request.putExtra(PlaybackService.EXTRA_URL, url.text.toString())
-                .putExtra(PlaybackService.EXTRA_USER, user.text.toString())
-                .putExtra(PlaybackService.EXTRA_PASSWORD, password.text.toString())
-                .putExtra(PlaybackService.EXTRA_DEVICE, devices.selectedItem as? String)
-        }
-        startForegroundService(request)
-    }
-
-    private fun show(value: Status) {
-        status.text = getString(
-            R.string.status, value.service, String.format(Locale.getDefault(), "%.2f", value.smbSpeed),
-            (value.smbBytes / 1_000_000).toString(), (value.servedBytes / 1_000_000).toString(), value.cast,
-            time(value.positionMs), time(value.durationMs), value.speedTest, value.error,
-        )
-    }
-
-    private fun showDevices(names: List<String>) {
-        val items = names.ifEmpty { listOf(getString(R.string.no_device)) }
-        devices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
-        devices.isEnabled = names.isNotEmpty()
-    }
-
-    private fun time(millis: Long): String {
-        val seconds = millis / 1000
-        return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-    }
-
-    @SuppressLint("BatteryLife") // The app is for personal use and is not on Google Play.
-    private fun buildScreen() {
-        fun field(hint: Int, type: Int) = EditText(this).apply {
-            setHint(hint)
-            inputType = InputType.TYPE_CLASS_TEXT or type
-        }
-        fun button(text: Int, action: () -> Unit) = Button(this).apply {
-            setText(text)
-            setOnClickListener { action() }
-        }
-        url = field(R.string.hint_url, InputType.TYPE_TEXT_VARIATION_URI)
-        user = field(R.string.hint_user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        password = field(R.string.hint_password, InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        devices = Spinner(this)
-        status = TextView(this).apply { textSize = 18f }
-        battery = button(R.string.battery) {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
-            )
-        }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            addView(url)
-            addView(user)
-            addView(password)
-            addView(devices)
-            addView(button(R.string.play) { start(PlaybackService.ACTION_PLAY) })
-            addView(button(R.string.stop) { stopService(Intent(this@MainActivity, PlaybackService::class.java)) })
-            addView(button(R.string.speed_test) { start(PlaybackService.ACTION_TEST) })
-            addView(battery)
-            addView(status)
-        }
-        setContentView(ScrollView(this).apply {
-            addView(column)
-            setOnApplyWindowInsetsListener { view, insets ->
-                if (Build.VERSION.SDK_INT >= 30) {
-                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                }
-                insets
+@Composable
+private fun Navigation(app: App) {
+    val stack = rememberNavBackStack(DrivesKey)
+    // A fast double tap must not remove the first screen.
+    val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    val open: (NavKey) -> Unit = { if (stack.last() != it) stack.add(it) }
+    NavDisplay(
+        backStack = stack,
+        onBack = back,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
+        entryProvider = entryProvider {
+            entry<DrivesKey> {
+                DrivesScreen(
+                    repository = app.drives,
+                    onAdd = { open(DriveFormKey(null)) },
+                    onEdit = { open(DriveFormKey(it.id)) },
+                    onOpen = { open(FolderKey(it.id, it.share, "")) },
+                )
             }
-        })
-    }
+            entry<DriveFormKey> { key ->
+                DriveFormScreen(viewModel { DriveFormViewModel(app.drives, key.id) }, isNew = key.id == null, onBack = back)
+            }
+            entry<FolderKey> { key ->
+                FolderScreen(
+                    model = viewModel { FolderViewModel(app.drives, AppLog, key.driveId, key.path) },
+                    title = key.title,
+                    onBack = back,
+                    onOpen = { open(FolderKey(key.driveId, RemotePath.name(it.path), it.path)) },
+                )
+            }
+        },
+    )
 }

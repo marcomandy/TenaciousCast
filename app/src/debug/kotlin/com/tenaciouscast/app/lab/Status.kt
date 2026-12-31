@@ -1,4 +1,4 @@
-package com.tenaciouscast.app
+package com.tenaciouscast.app.lab
 
 import kotlinx.coroutines.flow.MutableStateFlow
 
