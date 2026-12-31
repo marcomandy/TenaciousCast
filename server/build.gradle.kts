@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     `java-library`
     alias(libs.plugins.kotlin.jvm)
@@ -17,4 +19,13 @@ dependencies {
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     testImplementation(testFixtures(project(":core")))
+    testImplementation(project(":smb"))
+}
+
+// One test needs the state of the test share. Gradle cannot see this state.
+tasks.test {
+    outputs.upToDateWhen { false }
+    maxHeapSize = "1g"
+    timeout = Duration.ofMinutes(2)
+    maxParallelForks = 2
 }

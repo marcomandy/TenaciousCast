@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     `java-library`
     alias(libs.plugins.kotlin.jvm)
@@ -22,5 +24,6 @@ dependencies {
 tasks.test {
     outputs.upToDateWhen { false }
     maxHeapSize = "1g"
+    timeout = Duration.ofMinutes(2)
     maxParallelForks = 4
 }
