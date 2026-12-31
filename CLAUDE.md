@@ -54,4 +54,21 @@ The test lab lets you run device tests yourself. See "Test lab" in `docs/DESIGN.
 
 ## Commands
 
-Add the build, test and test lab commands here in phase 0. Keep this section current.
+Build and test on the PC. Set `JAVA_HOME` to a JDK 17 or later. Set `sdk.dir` in `local.properties`.
+
+- Build: `./gradlew :app:assembleDebug :testlab:assembleDebug`
+- Unit tests: `./gradlew :app:testDebugUnitTest`
+- SMB read test: set `SMB_TEST_URL` and `SMB_TEST_FILE` to the same test file. Then run the unit tests.
+
+Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromecast==14.1.1` in a Python environment there.
+
+- Test share: `tools/testlab/samba.sh start|stop|restart|status`
+- Test videos: `tools/testlab/make-videos.sh short|formats|long|all`
+- Install: `adb -s <phone> install -r -g app/build/outputs/apk/debug/app-debug.apk` (and `testlab`)
+- Play: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.MainActivity --es action play --es url smb://<pc>:1445/videos/short.mp4 --es device "<name>"'`
+- Other actions: `--es action test` (SMB speed test) and `--es action stop`
+- Cast status: `tools/testlab/cast-status.py --host <chromecast> --interval 10 --count 6`
+- Cast event recorder for long tests: `tools/testlab/cast-watch.py --host <chromecast> --hours 2.2`
+- Seek test: `tools/testlab/cast-seek.py --host <chromecast> 400 60`
+- TV photo: `tools/testlab/capture.sh <name> <folder>`
+- App log: `adb -s <phone> pull /sdcard/Android/data/com.tenaciouscast.app/files/phase0.log`

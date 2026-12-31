@@ -175,9 +175,10 @@ Always select the lowest-cost action that makes the file compatible.
 | Only the container is not compatible (usually MKV with H.264 and AAC) | **Remux** to MP4, no re-encode | One full read: 4 GB at 10 MB/s takes approximately 7 minutes |
 | Audio is DTS, TrueHD, FLAC or similar | **Audio only** to AAC, copy the video | A little more than a remux |
 | The preferred language is not the first audio track | **Remux** with the selected track | Same as remux |
-| Video is not compatible (HEVC on 3rd gen., 10-bit H.264, XviD, resolution too high) | **Full** transcode to H.264 with the hardware encoder | High. Measure it in phase 0. |
+| Video is not compatible (HEVC on 3rd gen., 10-bit H.264, XviD, resolution too high) | **Full** transcode to H.264 with the hardware encoder | High. In phase 0: 1.0x to 1.4x of real time for 1080p HEVC. |
 
 - **AC-3 and E-AC-3** also depend on the TV and the audio system. By default, convert them to AAC. A setting for each device enables passthrough.
+- **Status is not proof of a picture.** In phase 0, HEVC and XviD gave a black screen, but the Cast status was `PLAYING` with no error. Thus the profile must select the action before the load. The recovery logic cannot detect this problem.
 - **Direct MKV** can work, but it is not documented. Phase 0 tests it on real devices. If it is reliable, the profile of that model enables it.
 - **HDR to SDR devices** needs color conversion. The first version shows it as not supported.
 
@@ -198,7 +199,7 @@ ffmpeg -i "http://127.0.0.1:8899/v/TOKEN/ID.mkv" \
   -movflags +faststart -f mp4 ID.part
 ```
 
-For audio only, add `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use `h264_mediacodec`. Always stay within H.264 High 4.1 (1080p30 or 720p60) with stereo AAC audio. Thus one transcoded file plays on all models.
+For audio only, add `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use `-pix_fmt nv12 -c:v h264_mediacodec`. The phase 0 phone needs `nv12`. Always stay within H.264 High 4.1 (1080p30 or 720p60) with stereo AAC audio. Thus one transcoded file plays on all models.
 
 The cache has a configurable limit. The default is 20 GB. It deletes the least recently used files first. It never deletes the current video or the next video.
 
@@ -236,7 +237,7 @@ This is the largest risk of the project. If Android suspends the network or the 
 | Transcode service | Separate, type `mediaProcessing` (Android 15 and later) | It has a limit of 6 hours in 24 hours. If it reaches the limit, playback must not be affected. |
 | Battery optimization | Ask for the exemption at first start | With the screen off, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) suspends network access and ignores wake locks. The exemption allows them. |
 | CPU | `PARTIAL_WAKE_LOCK` only during playback, recovery and transcode | Prevents a stop with the screen off. No battery use when idle. |
-| Wi-Fi | `WifiLock` together with the wake lock | The mode that works with the screen off depends on the Android version and the manufacturer. Test it in phase 0. |
+| Wi-Fi | `WifiLock` together with the wake lock | The mode that works with the screen off depends on the Android version and the manufacturer. On Android 15, the system changes `WIFI_MODE_FULL_HIGH_PERF` to low latency mode. That mode is not active with the screen off. See `docs/FASE0.md`. |
 | Restart after a kill | `START_STICKY` and intent saved to storage | The battery exemption [allows a foreground service start from the background](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start). |
 
 - The service starts when the user taps play, while the app is visible.
@@ -345,7 +346,7 @@ Each load has an incremental ID in `customData`. The controller discards events 
 
 1. Set the resume position: last valid position minus 5 s.
 2. Check, in this order: Wi-Fi, SMB drive, HTTP server, Cast session. Repair the first one that does not respond.
-3. Give the Cast SDK 15 s to resume the session. Its [automatic reconnection](https://developers.google.com/cast/docs/android_sender/integrate) covers Wi-Fi drops and app in background.
+3. Give the Cast SDK 15 s to resume the session. Its [automatic reconnection](https://developers.google.com/cast/docs/android_sender/integrate) covers Wi-Fi drops and app in background. In phase 0, it did not resume the session after a 30 s network stall.
 4. If this does not work, find the same Chromecast in the registry. Try its last IP address immediately. Open a new session.
 5. If our video still plays, attach to it with no reload. Otherwise, load it again from the resume position.
 6. If an error occurs, try again after 1, 2, 5, 10 and 20 s, then every 30 s, for a maximum of 10 minutes.
@@ -548,7 +549,7 @@ Stability is proven by causing failures. Unit tests cover the logic. The test la
 ### Unit and integration tests (PC)
 
 - **State machine:** a `FakeCastGateway` and a fake clock replay each row of the table "Failure or user decision". Include duplicate, late and out-of-order events.
-- **SMB1:** a Docker container with Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). Toxiproxy adds latency and drops.
+- **SMB1:** Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). `tools/testlab/samba.sh` runs it as a normal user on port 1445. Docker is not necessary. Toxiproxy adds latency and drops.
 - **HTTP server:** byte-by-byte comparison between the source file and random `Range` reads, also above 4 GB.
 - **Compatibility:** a table of cases with saved FFprobe output and the expected action for each profile.
 - **Progress files:** write interrupted at each step, corrupted file, read-only drive.
@@ -566,7 +567,7 @@ Claude Code runs device tests itself in a test lab at home.
 - The PC with Claude Code.
 - The phone, the PC and the Chromecast are on the same home Wi-Fi network.
 
-**Test content:** test videos are on a Samba SMB1 container on the PC. Never use the real network drive in tests. A script `tools/testlab/make-videos.sh` makes the videos with FFmpeg. Each video shows a large burned-in timecode and frame counter. The set covers each row of the table "Action for each file": MP4 H.264/AAC, MKV H.264/AAC, MKV H.264/AC-3, MKV HEVC, AVI XviD, 10-bit H.264, and an SRT file in Windows-1252.
+**Test content:** test videos are on the Samba SMB1 test share on the PC. Never use the real network drive in tests. A script `tools/testlab/make-videos.sh` makes the videos with FFmpeg. Each video shows a large burned-in timecode and frame counter. The set covers each row of the table "Action for each file": MP4 H.264/AAC, MKV H.264/AAC, MKV H.264/AC-3, MKV HEVC, AVI XviD, 10-bit H.264, and an SRT file in Windows-1252.
 
 **Oracles,** in order of priority:
 
@@ -583,9 +584,9 @@ The camera needs the screen on. During tests with the screen off, use oracles 1 
 | Screen off | `adb shell input keyevent KEYCODE_SLEEP` |
 | Doze | `adb shell dumpsys deviceidle force-idle` |
 | No charger (simulated) | `adb shell dumpsys battery unplug`. Reset with `dumpsys battery reset`. |
-| Phone Wi-Fi off for 60 s | Run on the phone: `nohup sh -c 'sleep 5; svc wifi disable; sleep 60; svc wifi enable' &`. Then wait and run `adb connect` again. |
+| Phone Wi-Fi off for 60 s | Run on the phone: `nohup sh -c 'sleep 5; svc wifi disable; sleep 60; svc wifi enable' &`. Then wait and run `adb connect` again. **Do not use this on the current phone:** the script stops when `adb` over Wi-Fi restarts. The user must turn Wi-Fi off and on. |
 | Process killed | `adb shell am crash <package>` or `adb shell am kill <package>` |
-| Drive restart | `docker restart <samba-container>` |
+| Drive restart | `tools/testlab/samba.sh restart` |
 | Drive slow or unstable | Toxiproxy latency and connection drops |
 | Different app on the Chromecast | Launch a different receiver app from the PC with pychromecast |
 
@@ -632,7 +633,7 @@ Phase 0 decides if the project is possible. It is throwaway code with a minimal 
 
 | Phase | Content | Exit criteria |
 | --- | --- | --- |
-| 0. Technical spikes | jcifs on SMB1, minimal HTTP server, playback on the Chromecast, screen off, FFmpeg speed, discovery and connection by IP, test lab scripts | An MP4 larger than 4 GB plays for 2 hours with the phone locked. Results are in `docs/PHASE0.md`. |
+| 0. Technical spikes | jcifs on SMB1, minimal HTTP server, playback on the Chromecast, screen off, FFmpeg speed, discovery and connection by IP, test lab scripts | An MP4 larger than 4 GB plays for 2 hours with the phone locked. Results are in `docs/FASE0.md`. |
 | 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens | Tests pass on Samba SMB1 and on `Range` reads |
 | 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker | A compatible file plays to the end with the app closed |
 | 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab |
@@ -650,9 +651,9 @@ Make a minimal Android app that reads an MP4 from an SMB1 share with jcifs 2.1.x
 serves it over HTTP with Range support and plays it on the Default Media Receiver.
 Use a foreground service with a wake lock and a Wi-Fi lock.
 Show the SMB read speed, the bytes served and the Chromecast state.
-Also make the test lab scripts: make-videos.sh, cast-status.py, the Samba SMB1 container and the :testlab capture app.
+Also make the test lab scripts: make-videos.sh, cast-status.py, the Samba SMB1 share and the :testlab capture app.
 Before you write code, list the library versions that you will use and check them online.
-Then run the phase 0 tests in the test lab and write the results to docs/PHASE0.md.
+Then run the phase 0 tests in the test lab and write the results to docs/FASE0.md.
 ```
 
 ## Risks and decisions

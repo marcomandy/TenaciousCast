@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">TenaciousCast</string>
+    <string name="hint_url">SMB address of the MP4 file</string>
+    <string name="hint_user">User name (empty for guest)</string>
+    <string name="hint_password">Password</string>
+    <string name="play">Play</string>
+    <string name="stop">Stop</string>
+    <string name="speed_test">Speed test</string>
+    <string name="battery">Allow background operation</string>
+    <string name="no_device">Search for Chromecast…</string>
+    <string name="status">Service: %1$s\nSMB read speed: %2$s MB/s\nSMB bytes read: %3$s MB\nBytes served: %4$s MB\nChromecast: %5$s\nPosition: %6$s / %7$s\nSpeed test: %8$s\nLast error: %9$s</string>
+    <string name="notification_channel">Playback</string>
+    <string name="notification_text">%1$s · %2$s</string>
+</resources>

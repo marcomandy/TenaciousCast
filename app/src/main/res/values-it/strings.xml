@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hint_url">Indirizzo SMB del file MP4</string>
+    <string name="hint_user">Nome utente (vuoto per ospite)</string>
+    <string name="hint_password">Password</string>
+    <string name="play">Riproduci</string>
+    <string name="stop">Ferma</string>
+    <string name="speed_test">Prova velocità</string>
+    <string name="battery">Consenti funzionamento in background</string>
+    <string name="no_device">Ricerca Chromecast…</string>
+    <string name="status">Servizio: %1$s\nVelocità lettura SMB: %2$s MB/s\nByte letti da SMB: %3$s MB\nByte serviti: %4$s MB\nChromecast: %5$s\nPosizione: %6$s / %7$s\nProva velocità: %8$s\nUltimo errore: %9$s</string>
+    <string name="notification_channel">Riproduzione</string>
+    <string name="notification_text">%1$s · %2$s</string>
+</resources>
