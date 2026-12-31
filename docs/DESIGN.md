@@ -1,6 +1,6 @@
 # TenaciousCast: design document
 
-Owner: Marco Mandia · Last update: 2026-12-30
+Owner: Marco Mandia · Last update: 2026-12-31
 
 This document uses Simplified Technical English. Keep it in this style when you change it.
 
@@ -79,7 +79,8 @@ A compatible file goes from the SMB reader to the HTTP server. A file that needs
 | HTTP server | Ktor server, CIO engine | Native coroutines. We write and test the `Range` handling. |
 | Cast | `play-services-cast-framework`, Default Media Receiver | No receiver registration. No receiver to host. |
 | Transcoding | [`dev.ffmpegkit-maintained:ffmpeg-kit-full`](https://github.com/ffmpegkit-maintained/ffmpeg), 8.1.x | The original FFmpegKit is retired. This fork is on Maven Central with an LGPL license. |
-| Local data | Room and DataStore | Queue, pending progress, cache, settings |
+| Local data | DataStore, and Room from phase 2 | DataStore: drives and settings. Room: queue, pending progress, cache, Chromecast registry. |
+| Navigation | Navigation 3 | The app owns the back stack as a list |
 
 Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.versions.toml` during phase 0.
 
@@ -96,6 +97,8 @@ Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.ver
 | `:testlab` | Debug-only helper app for the test lab (camera capture) | Yes |
 
 The first three modules are pure Kotlin. Claude Code can test them on the PC with no phone.
+
+Until phase 2, `app/src/debug` contains the playback code of phase 0. It tests the new modules with a real Chromecast. It is throwaway code, and release builds do not contain it. Phase 2 removes it.
 
 ## SMB1 access and HTTP server
 
@@ -114,12 +117,16 @@ interface NetworkSource {
     suspend fun stat(path: String): RemoteEntry
     suspend fun open(path: String): RandomAccessReader   // readAt(offset, buffer), close()
     suspend fun writeSmallFile(path: String, bytes: ByteArray)
+    fun close()
 }
 ```
 
-- Errors use common types: unreachable, access denied, file not found, read-only. jcifs exceptions do not go out of the `:smb` module.
+- Errors use common types: unreachable, access denied, file not found, read-only, and other source error (for example a full disk). jcifs exceptions do not go out of the `:smb` module.
+- Only "unreachable" is a temporary error. Retries apply only to temporary errors. A wrong password or a missing file gives an error immediately.
+- Paths are relative to the share and use `/`. An empty path is the root of the share. A path with a `.` or `..` part is not valid.
+- Each `open` uses its own connection. Thus two readers of the same file can read in parallel.
 - Read-ahead and retries are above the interface. Thus they apply to all sources.
-- `writeSmallFile` hides how each protocol replaces a file.
+- `writeSmallFile` hides how each protocol replaces a file. It refuses each name that is not `.<video>.progress.json` or `.tenaciouscast-library.json`. Thus an error in the app cannot replace a video.
 - One test suite checks all implementations. In the first version, do not write code for other protocols.
 - If a source is read-only (for example DLNA), keep progress only in the phone database.
 
@@ -127,9 +134,10 @@ interface NetworkSource {
 
 - **Protocol:** with jcifs 2.1.x, set `jcifs.smb.client.minVersion` and `maxVersion` to `SMB1`. The same library also supports SMB 2. SMB 2 is the first natural extension.
 - **Address:** use the IP address or the DNS name. Do not use NetBIOS discovery. It is slow and unreliable on Android.
-- **Read-ahead:** use a 32 MB buffer for the current video. Fill it with 2 to 4 parallel reads on separate connections. A seek clears the buffer and cancels pending reads.
+- **Read-ahead:** use a 32 MB buffer for each HTTP response. Fill it with 2 parallel reads on separate connections. In phase 0, 4 connections added little speed.
+- **Seek:** a seek clears the buffer and cancels pending reads. jcifs cannot stop a read that is in progress. Thus the app lets the current block (512 KB) finish and discards it.
 - **Errors:** use a 10 s timeout for each read. At the first error, close the connection, open a new one and read the same block again. The HTTP server gets the error only after 30 s of retries.
-- **Credentials:** encrypt the user name and password with an Android Keystore key. Never write them to logs. Also support guest access.
+- **Credentials:** encrypt the user name and password with an Android Keystore key (AES-GCM). Never write them to logs. Also support guest access.
 
 SMB1 does not encrypt traffic and is an obsolete protocol. The app accepts only private network addresses. It shows a warning at the first connection.
 
@@ -140,6 +148,7 @@ Use one URL format: `http://<phone-ip>:<port>/v/<token>/<videoId>.<extension>`.
 - Support `GET` and `HEAD`. Return correct `200`, `206` and `416` responses. Use 64-bit sizes.
 - Send `Accept-Ranges: bytes`, `Content-Range`, `Content-Length`, the exact `Content-Type` and CORS headers.
 - When the Chromecast closes a connection, treat it as a normal event. This occurs at each seek.
+- Serve a maximum of two responses at the same time for each video. A third request closes the oldest response. This limits the memory.
 - Use a fixed port, for example 8899. Use fallback ports if it is busy.
 - Generate a random token for each session. Without the token, return `404`. Thus other devices on the network cannot browse the drive.
 - Record the time of the last byte served. The stall check (see "Recovery") uses it.
@@ -392,7 +401,7 @@ For `Episode 03.mkv`, the app writes `.Episode 03.mkv.progress.json` in the same
 - **Changed file:** if `sizeBytes` is different, use the position only if it is within the new duration.
 - **Unreadable file:** ignore it, write a log entry and replace it at the next write. It must never block playback.
 
-On SMB1, a rename does not reliably replace an existing file. Use this sequence: write `.Episode 03.mkv.progress.json.tmp`, delete the old file, rename the new file. When you read, if the main file is missing, try the `.tmp` file. Use the same sequence for the library index.
+On SMB1, a rename does not reliably replace an existing file. If only the `.tmp` file exists, first rename it to the main file. Then use this sequence: write `.Episode 03.mkv.progress.json.tmp`, delete the old file, rename the new file. When you read, if the main file is missing, try the `.tmp` file. Use the same sequence for the library index.
 
 Positions always refer to the source video, also when a transcoded version plays.
 
@@ -533,7 +542,7 @@ Daily use goes through Home, Series, Movies and Control. Folders is for content 
 | Series detail | Seasons with progress, episodes with status, next episode, "mark as watched" commands |
 | Movies | Filters: In progress, Watched, Not started, All. Collections as expandable groups. |
 | Folders | Free browsing of the drives, also outside the roots |
-| Drives | Saved drives. Add a drive with a connection test. Movie and series roots. |
+| Drives | Saved drives. Add, change or remove a drive, with a connection test. Movie and series roots. |
 | Control | Title, position, play/pause, ±10 s, next, Chromecast picker, recovery status in plain words |
 | Settings | Movie and series roots, audio and subtitle language, autoplay, cache size, Dolby audio for each device |
 | Diagnostics | Permissions and battery optimization, drive speed, Chromecast discovery, uncertain matches, logs |
@@ -549,7 +558,7 @@ Stability is proven by causing failures. Unit tests cover the logic. The test la
 ### Unit and integration tests (PC)
 
 - **State machine:** a `FakeCastGateway` and a fake clock replay each row of the table "Failure or user decision". Include duplicate, late and out-of-order events.
-- **SMB1:** Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). `tools/testlab/samba.sh` runs it as a normal user on port 1445. Docker is not necessary. Toxiproxy adds latency and drops.
+- **SMB1:** Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). `tools/testlab/samba.sh` runs it as a normal user on port 1445. The share `videos` is read-only for guests. The share `private` needs a test user and a password, and permits writes. Docker is not necessary. Toxiproxy adds latency and drops.
 - **HTTP server:** byte-by-byte comparison between the source file and random `Range` reads, also above 4 GB.
 - **Compatibility:** a table of cases with saved FFprobe output and the expected action for each profile.
 - **Progress files:** write interrupted at each step, corrupted file, read-only drive.

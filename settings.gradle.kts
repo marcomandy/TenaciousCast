@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "TenaciousCast"
-include(":app", ":testlab")
+include(":core", ":smb", ":server", ":app", ":testlab")
