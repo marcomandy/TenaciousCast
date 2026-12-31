@@ -59,8 +59,7 @@ fun FolderScreen(model: FolderViewModel, title: String, onBack: () -> Unit, onOp
             is FolderState.Content -> {
                 if (current.entries.isEmpty()) {
                     Text(stringResource(R.string.empty_folder), Modifier.padding(padding).padding(16.dp))
-                }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     items(current.entries, key = { it.path }) { entry ->
                         Entry(entry) { if (entry.isDirectory) onOpen(entry) else details = entry }
                     }

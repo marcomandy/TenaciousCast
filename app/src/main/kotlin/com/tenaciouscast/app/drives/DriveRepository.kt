@@ -99,7 +99,12 @@ class DriveRepository(
     }
 
     private suspend fun encrypt(credentials: Credentials, id: String): String = withContext(Dispatchers.IO) {
-        Base64.getEncoder().encodeToString(cipher.encrypt(Json.encodeToString(credentials).encodeToByteArray(), id))
+        try {
+            Base64.getEncoder().encodeToString(cipher.encrypt(Json.encodeToString(credentials).encodeToByteArray(), id))
+        } catch (e: GeneralSecurityException) {
+            log.error("The phone cannot encrypt the credentials", e)
+            throw SourceException.Other("The phone cannot encrypt the credentials", e)
+        }
     }
 
     private fun config(id: String, host: String, port: Int, share: String, credentials: Credentials?) =

@@ -21,7 +21,11 @@
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.tenaciouscast.app.lab.CastOptionsProvider" />
 
-        <!-- showWhenLocked lets the test lab start tests on a locked phone. -->
+        <!-- showWhenLocked lets the test lab start tests on a locked phone. Release builds do not have this. -->
+        <activity
+            android:name=".MainActivity"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
         <activity
             android:name=".lab.LabActivity"
             android:exported="true"

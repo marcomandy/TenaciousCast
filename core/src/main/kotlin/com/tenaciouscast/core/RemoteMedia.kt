@@ -1,6 +1,7 @@
 package com.tenaciouscast.core
 
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.produce
@@ -47,6 +48,7 @@ class RemoteMedia private constructor(
 
     val bytesRead get() = readCount.get()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun stream(start: Long, end: Long, sink: suspend (ByteArray) -> Unit) {
         require(start >= 0 && end < size) { "The range is outside the file" }
         coroutineScope {

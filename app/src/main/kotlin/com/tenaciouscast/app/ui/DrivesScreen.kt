@@ -46,6 +46,7 @@ fun DrivesScreen(repository: DriveRepository, onAdd: () -> Unit, onEdit: (Drive)
         val saved = drives ?: return@AppScreen
         if (saved.isEmpty()) {
             Text(stringResource(R.string.no_drives), Modifier.padding(padding).padding(16.dp))
+            return@AppScreen
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             items(saved, key = { it.id }) { drive ->

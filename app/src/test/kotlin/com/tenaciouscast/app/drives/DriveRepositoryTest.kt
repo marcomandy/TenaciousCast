@@ -1,6 +1,5 @@
 package com.tenaciouscast.app.drives
 
-import androidx.datastore.core.DataStoreFactory
 import com.tenaciouscast.app.ui.DriveFormViewModel
 import com.tenaciouscast.app.ui.FolderState
 import com.tenaciouscast.app.ui.FolderViewModel
@@ -28,7 +27,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.security.GeneralSecurityException
+import java.security.KeyStoreException
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DriveRepositoryTest {
@@ -36,14 +37,14 @@ class DriveRepositoryTest {
     val folder = TemporaryFolder()
 
     /** The PC has no Android Keystore. Thus the test uses a normal AES key. */
-    private var key = newKey()
+    private var key: SecretKey? = newKey()
     private val log = ListLog()
     private val configs = mutableListOf<SmbConfig>()
     private val drive = FakeNetworkSource()
     private var health: SourceHealth = SourceHealth.Healthy
     private val file by lazy { folder.root.resolve("drives.json") }
     private val repository by lazy {
-        DriveRepository(DataStoreFactory.create(DriveSettingsSerializer) { file }, AesGcmCipher { key }, log) {
+        DriveRepository(driveSettingsStore(log) { file }, AesGcmCipher { key ?: throw KeyStoreException("test") }, log) {
             configs += it
             object : NetworkSource by drive {
                 override suspend fun check() = health
@@ -109,6 +110,26 @@ class DriveRepositoryTest {
             // Coroutines can copy the exception. Then the cause is one level lower.
             assertTrue(generateSequence<Throwable>(e) { it.cause }.any { it is GeneralSecurityException })
         }
+    }
+
+    @Test
+    fun anErrorOfTheKeystoreDoesNotSaveTheDrive() = runBlocking {
+        key = null
+        try {
+            repository.testAndSave(input())
+            throw AssertionError("Expected an error")
+        } catch (e: SourceException.Other) {
+            assertEquals(emptyList<Drive>(), repository.drives.first())
+        }
+    }
+
+    @Test
+    fun unreadableSettingsDoNotStopTheApp() = runBlocking {
+        file.writeText("{not valid")
+        assertEquals(emptyList<Drive>(), repository.drives.first())
+        assertTrue(log.lines.any { "drive settings are not readable" in it })
+        assertNull(repository.testAndSave(input()))
+        assertEquals(1, repository.drives.first().size)
     }
 
     @Test
