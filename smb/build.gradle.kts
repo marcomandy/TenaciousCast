@@ -22,4 +22,5 @@ dependencies {
 tasks.test {
     outputs.upToDateWhen { false }
     maxHeapSize = "1g"
+    maxParallelForks = 4
 }

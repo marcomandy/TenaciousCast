@@ -133,6 +133,7 @@ interface NetworkSource {
 ### SMB reader
 
 - **Protocol:** with jcifs 2.1.x, set `jcifs.smb.client.minVersion` and `maxVersion` to `SMB1`. The same library also supports SMB 2. SMB 2 is the first natural extension.
+- **Open for reads:** jcifs makes an empty file when `openRandomAccess("r")` opens a file that does not exist. First open an input stream without the permission to delete. Then open the file for random access.
 - **Address:** use the IP address or the DNS name. Do not use NetBIOS discovery. It is slow and unreliable on Android.
 - **Read-ahead:** use a 32 MB buffer for each HTTP response. Fill it with 2 parallel reads on separate connections. In phase 0, 4 connections added little speed.
 - **Seek:** a seek clears the buffer and cancels pending reads. jcifs cannot stop a read that is in progress. Thus the app lets the current block (512 KB) finish and discards it.

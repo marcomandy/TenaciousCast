@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# Runs a read-only SMB1 test share as a normal user. Docker and root access are not necessary.
+# Runs SMB1 test shares as a normal user. Docker and root access are not necessary.
+# Share "videos": guest access, read-only.
+# Share "private": user "tester", password "test-password", permits writes. These credentials are only for tests.
 # Usage: samba.sh start|stop|restart|status
 set -euo pipefail
 LAB="${TENACIOUSCAST_LAB:-$HOME/.cache/tenaciouscast-lab}"
 VIDEOS="$LAB/videos"
-RUN="$LAB/samba-run"
+PRIVATE="$LAB/private"
+TEST_USER="tester"
+TEST_PASSWORD="test-password"
+# Set SMB_RUN and SMB_PORT to run a second, independent server.
+RUN="${SMB_RUN:-$LAB/samba-run}"
 PORT="${SMB_PORT:-1445}"
 SMBD="$LAB/samba/usr/sbin/smbd"
+PDBEDIT="$LAB/samba/usr/bin/pdbedit"
 export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu/samba"
 
 start() {
@@ -16,8 +23,10 @@ start() {
     (cd "$LAB/debs" && apt-get download samba)
     dpkg-deb -x "$LAB"/debs/samba_*.deb "$LAB/samba"
   fi
-  mkdir -p "$VIDEOS" "$RUN"/{private,state,cache,lock,pid,ncalrpc}
+  mkdir -p "$VIDEOS" "$PRIVATE" "$RUN"/{private,state,cache,lock,pid,ncalrpc}
   chmod 700 "$RUN/private"
+  # Samba needs a system account. Thus the test user maps to the current user.
+  echo "$(id -un) = $TEST_USER" > "$RUN/users.map"
   cat > "$RUN/smb.conf" <<CONF
 [global]
   server role = standalone server
@@ -27,6 +36,8 @@ start() {
   map to guest = Bad User
   guest account = $(id -un)
   hosts allow = 127.0.0.1 192.168.0.0/16
+  username map = $RUN/users.map
+  passdb backend = tdbsam:$RUN/private/passdb.tdb
   private dir = $RUN/private
   state directory = $RUN/state
   cache directory = $RUN/cache
@@ -42,7 +53,14 @@ start() {
   read only = yes
   guest ok = yes
   guest only = yes
+[private]
+  path = $PRIVATE
+  read only = no
+  guest ok = no
+  valid users = $(id -un)
 CONF
+  printf '%s\n%s\n' "$TEST_PASSWORD" "$TEST_PASSWORD" |
+    "$PDBEDIT" -s "$RUN/smb.conf" -a -t -u "$(id -un)" > "$RUN/pdbedit.log" 2>&1 || { cat "$RUN/pdbedit.log" >&2; exit 1; }
   "$SMBD" -D -s "$RUN/smb.conf"
   sleep 1
   status
@@ -60,6 +78,8 @@ stop() {
 status() {
   smbclient -s "$RUN/smb.conf" --option='client min protocol=NT1' --option='client max protocol=NT1' \
     -N -p "$PORT" //127.0.0.1/videos -c 'ls'
+  smbclient -s "$RUN/smb.conf" --option='client min protocol=NT1' --option='client max protocol=NT1' \
+    -U "$TEST_USER%$TEST_PASSWORD" -p "$PORT" //127.0.0.1/private -c 'ls'
 }
 
 case "${1:-}" in

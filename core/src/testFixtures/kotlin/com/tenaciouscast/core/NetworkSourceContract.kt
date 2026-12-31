@@ -102,6 +102,13 @@ abstract class NetworkSourceContract {
     }
 
     @Test
+    fun openNeverMakesAFile() {
+        putFolder("folder")
+        repeat(2) { assertFails<SourceException.NotFound> { source.open("folder/missing.mkv") } }
+        assertEquals(emptySet<String>(), fileNames("folder"))
+    }
+
+    @Test
     fun readsEachPartOfAFile() = runBlocking {
         val size = 300_000
         putFile("a.bin", pattern(0, size))
