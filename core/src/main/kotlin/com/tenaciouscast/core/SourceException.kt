@@ -1,0 +1,15 @@
+package com.tenaciouscast.core
+
+import java.io.IOException
+
+/** The errors that all network sources use. */
+sealed class SourceException(message: String, cause: Throwable?) : IOException(message, cause) {
+    /** A new try can repair only a temporary error. */
+    val isTemporary get() = this is Unreachable
+
+    class Unreachable(message: String, cause: Throwable? = null) : SourceException(message, cause)
+    class AccessDenied(message: String, cause: Throwable? = null) : SourceException(message, cause)
+    class NotFound(message: String, cause: Throwable? = null) : SourceException(message, cause)
+    class ReadOnly(message: String, cause: Throwable? = null) : SourceException(message, cause)
+    class Other(message: String, cause: Throwable? = null) : SourceException(message, cause)
+}
