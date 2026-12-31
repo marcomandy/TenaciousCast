@@ -2,7 +2,7 @@
 
 TenaciousCast is an Android app that casts videos from an SMB1 network drive to a Chromecast. Its primary goal is stability: when you start a video, it plays to the end with no action on the phone.
 
-> **Status:** design phase. There is no usable build yet. See [`docs/DESIGN.md`](docs/DESIGN.md).
+> **Status:** in development. The app can save drives and browse folders. It cannot cast yet. See [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Why
 
@@ -43,7 +43,11 @@ SMB1 does not encrypt traffic and is an obsolete protocol. Use TenaciousCast onl
 
 ## Build
 
-Build instructions come in phase 0.
+Use a JDK 17 or later and the Android SDK. Set `sdk.dir` in `local.properties`. Then run:
+
+```bash
+./gradlew :app:assembleDebug
+```
 
 ## Development
 

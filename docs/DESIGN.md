@@ -644,7 +644,7 @@ Phase 0 decides if the project is possible. It is throwaway code with a minimal 
 | Phase | Content | Exit criteria |
 | --- | --- | --- |
 | 0. Technical spikes | jcifs on SMB1, minimal HTTP server, playback on the Chromecast, screen off, FFmpeg speed, discovery and connection by IP, test lab scripts | An MP4 larger than 4 GB plays for 2 hours with the phone locked. Results are in `docs/FASE0.md`. |
-| 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens | Tests pass on Samba SMB1 and on `Range` reads |
+| 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens | Tests pass on Samba SMB1 and on `Range` reads. Results are in `docs/FASE1.md`. |
 | 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker | A compatible file plays to the end with the app closed |
 | 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab |
 | 4. Progress, queue and library | Progress files, movie and series library with filters and "mark as watched", "Continue watching", next episode | Test library gets the expected classification. Filters and "mark as watched" are correct. A series with 2 seasons plays in order. The position stays after reinstall. |
