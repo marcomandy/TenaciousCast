@@ -61,7 +61,7 @@ The test lab lets you run device tests yourself. See "Test lab" in `docs/DESIGN.
 Build and test on the PC. Set `JAVA_HOME` to a JDK 17 or later. Set `sdk.dir` in `local.properties`.
 
 - Build: `./gradlew :app:assembleDebug :testlab:assembleDebug`
-- All tests: start the test share. Then run `SMB_TEST_HOST=127.0.0.1 ./gradlew :core:test :smb:test :server:test :app:testDebugUnitTest`
+- All tests: start the test share. Then run `SMB_TEST_HOST=127.0.0.1 ./gradlew :core:test :smb:test :server:test :cast:testDebugUnitTest :app:testDebugUnitTest`
 - Without `SMB_TEST_HOST`, Gradle skips the SMB tests. A skipped test is not a passed test.
 
 Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromecast==14.1.1` in a Python environment there.
@@ -71,11 +71,25 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 - Toxiproxy: put the official program at `~/.cache/tenaciouscast-lab/toxiproxy-server`. The `:smb` tests start it.
 - Test videos: `tools/testlab/make-videos.sh short|formats|long|all`
 - Install: `adb -s <phone> install -r -g app/build/outputs/apk/debug/app-debug.apk` (and `testlab`)
-- Play: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.lab.LabActivity --es action play --es url smb://<pc>:1445/videos/short.mp4 --es device "<name>"'`
-- `LabActivity` is only in debug builds. Phase 2 removes it.
-- Other actions: `--es action test` (SMB speed test), `verify` (reads the full file through the HTTP server and logs its SHA-256), `write` (writes a progress file) and `stop`
+- Control the app: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.lab.AdbActivity --es action <action> <extras>'`. `AdbActivity` is only in debug builds. It has no screen. Each result goes to the app log.
+
+| Action | Extras | Result |
+| --- | --- | --- |
+| `drive` | `--es host`, `--ei port`, `--es share`, `--es user`, `--es password` | Tests and saves a drive. Do this one time for each test share. |
+| `play` | `--es share videos --es path short.mp4 --es device "<name or IP>" --ei seconds 0` | Plays a video from a saved drive |
+| `pause`, `resume`, `stop` | | Same as the UI |
+| `seek` | `--ei seconds 300` | Goes to a position |
+| `search`, `devices` | | Searches for Chromecasts with the network scan. Writes the registry to the log. |
+| `add` | `--es host <chromecast>` | Adds a Chromecast by its IP address |
+| `simulate` | `--es gateway AUTO`, `CAST_SDK` or `DIRECT`. `--es off CAST_SDK,MDNS,DIRECT_QUERY,NETWORK_SCAN` | Selects the gateway and disables discovery channels, until the process ends |
+| `connections` | `--ei count 2` | Number of SMB connections for the next video |
+| `speed`, `verify` | `--es share`, `--es path` | SMB speed. SHA-256 of the full file through the HTTP server. |
+
+- The app must be open one time before `play`, because the Cast SDK scan starts with the app.
+- Clear the Chromecast registry: stop the app, then `adb -s <phone> shell "run-as com.tenaciouscast.app sh -c 'rm databases/cast.db*'"`
+- Close the app as a swipe does: find the task with `am stack list`, then `am stack remove <task>`
 - Cast status: `tools/testlab/cast-status.py --host <chromecast> --interval 10 --count 6`
 - Cast event recorder for long tests: `tools/testlab/cast-watch.py --host <chromecast> --hours 2.2`
 - Seek test: `tools/testlab/cast-seek.py --host <chromecast> 400 60`
-- TV photo: `tools/testlab/capture.sh <name> <folder>`
+- TV photo: `PHONE=<phone> tools/testlab/capture.sh <name> <folder>`. Take it only during playback: the idle screen of the Chromecast can show private photos.
 - App log: `adb -s <phone> pull /sdcard/Android/data/com.tenaciouscast.app/files/app.log`

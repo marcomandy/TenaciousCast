@@ -90,7 +90,9 @@ object PlaybackMachine {
             val media = next.media ?: return
             next = next.copy(
                 phase = Phase.LOADING, loadId = next.loadId + 1, player = null,
-                expectedPlay = true.takeIf { intent.play }, expectedUntilMs = now + LOAD_LIMIT_MS, seekUntilMs = 0,
+                expectedPlay = true.takeIf { intent.play }, expectedUntilMs = now + LOAD_LIMIT_MS,
+                // The first status can have the position 0.
+                seekUntilMs = now + LOAD_LIMIT_MS,
             )
             commands += Command.Load(next.loadId, media, intent.positionMs, intent.play)
             stopTimer(Timer.CONNECT_LIMIT)

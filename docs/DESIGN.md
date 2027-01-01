@@ -89,11 +89,11 @@ Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.ver
 
 | Module | Responsibility | Android dependency |
 | --- | --- | --- |
-| `:core` | Models, `NetworkSource` interface, state machine, compatibility rules, library classification, episode order | No |
+| `:core` | Models, `NetworkSource` and `CastGateway` interfaces, state machine, compatibility rules, library classification, episode order | No |
 | `:smb` | First `NetworkSource` implementation: folder list, block reads, small file writes | No |
 | `:server` | HTTP server, `Range`, tokens | No |
 | `:media` | FFprobe analysis, FFmpeg transcode, cache | Yes |
-| `:cast` | Device registry and discovery. Cast SDK and direct Cast v2 adapters behind the `CastGateway` interface. | Yes |
+| `:cast` | Device registry and discovery. Cast SDK and direct Cast v2 adapters for `CastGateway`. | Yes |
 | `:app` | Service, notification, UI, permissions | Yes |
 | `:testlab` | Debug-only helper app for the test lab (camera capture) | Yes |
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.net.Inet4Address
 
 /** The Cast SDK makes this class with its name from the manifest. */
 class CastOptionsProvider : OptionsProvider {
@@ -103,7 +104,9 @@ internal class CastSdk(context: Context, private val scope: CoroutineScope, priv
         devices.value = if (isHidden) emptyMap() else routes().map { (_, device) ->
             CastIdentity(
                 normalizeId(device.deviceId), device.friendlyName.orEmpty(), device.modelName.orEmpty(),
-                device.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT), device.inetAddress.hostAddress,
+                device.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT),
+                // The network scan and the direct gateway use IPv4.
+                (device.inetAddress as? Inet4Address)?.hostAddress,
             )
         }.associateBy { it.castId }
     }

@@ -333,6 +333,16 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `the first status of a load does not change the start position`() = test { c ->
+        c.send(PlaybackEvent.Start(video, tv, positionMs = 300_000))
+        runCurrent()
+        emit { connected() }
+        emit { media(PlayerState.BUFFERING, 0) }
+        emit { lost() }
+        assertEquals(300_000, c.now.intent!!.positionMs)
+    }
+
+    @Test
     fun `a long pause releases all resources`() = test { c ->
         playing(c)
         c.send(PlaybackEvent.Pause)

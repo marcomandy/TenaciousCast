@@ -127,6 +127,8 @@ internal class SdkCastGateway(
     private fun end(reason: DisconnectReason, detail: String) {
         val connection = id
         release()
+        // The SDK must not resume a suspended session by itself. The player on the TV stays open.
+        cast?.sessionManager?.endCurrentSession(false)
         channel.trySend(CastEvent.Disconnected(connection, reason, detail))
     }
 
