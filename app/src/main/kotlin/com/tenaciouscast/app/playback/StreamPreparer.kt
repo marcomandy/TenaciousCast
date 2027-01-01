@@ -20,8 +20,8 @@ class StreamPreparer(
     private val log: Log,
     private val localAddress: () -> Inet4Address?,
 ) : MediaPreparer {
-    /** Parallel SMB reads for each video. */
-    var connections = 2
+    /** Parallel SMB reads for each video. See "SMB reader" in docs/DESIGN.md. */
+    var connections = 4
 
     @Volatile
     private var media: RemoteMedia? = null

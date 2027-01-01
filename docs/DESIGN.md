@@ -136,7 +136,7 @@ interface NetworkSource {
 - **Protocol:** with jcifs 2.1.x, set `jcifs.smb.client.minVersion` and `maxVersion` to `SMB1`. The same library also supports SMB 2. SMB 2 is the first natural extension.
 - **Open for reads:** jcifs makes an empty file when `openRandomAccess("r")` opens a file that does not exist. First open an input stream without the permission to delete. Then open the file for random access.
 - **Address:** use the IP address or the DNS name to connect. Do not use NetBIOS names to connect. They are slow and unreliable on Android.
-- **Read-ahead:** use a 32 MB buffer for each HTTP response. Fill it with 2 parallel reads on separate connections. In phase 0, 4 connections added little speed.
+- **Read-ahead:** use a 32 MB buffer for each HTTP response. Fill it with 4 parallel reads on separate connections. In the phase 2 playback test from the real drive, 4 connections were approximately 20% faster than 2. Two connections were too slow for a 16 Mbit/s video.
 - **Seek:** a seek clears the buffer and cancels pending reads. jcifs cannot stop a read that is in progress. Thus the app lets the current block (512 KB) finish and discards it.
 - **Errors:** use a 10 s timeout for each read. At the first error, close the connection, open a new one and read the same block again. The HTTP server gets the error only after 30 s of retries.
 - **Credentials:** encrypt the user name and password with an Android Keystore key (AES-GCM). Never write them to logs. Also support guest access.
