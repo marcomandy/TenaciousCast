@@ -14,18 +14,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-
-/** The other addresses of the /24 network of [address]. Gives nothing for a public address. */
-fun neighbors(address: Inet4Address): List<String> {
-    if (!address.isSiteLocalAddress) return emptyList()
-    val own = address.hostAddress
-    val prefix = own.substringBeforeLast('.')
-    return (1..254).map { "$prefix.$it" }.filter { it != own }
-}
 
 /** Finds SMB1 drives with direct connections. It does not need multicast. */
 class SmbDiscovery(

@@ -3,11 +3,11 @@ package com.tenaciouscast.app.drives
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.tenaciouscast.smb.neighbors
+import com.tenaciouscast.core.neighbors
 import java.net.Inet4Address
 
-/** The other addresses in the Wi-Fi or Ethernet network. Never contains a mobile network or a VPN. */
-fun localHosts(context: Context): List<String> {
+/** The addresses of the phone on Wi-Fi or Ethernet. Never contains a mobile network or a VPN. */
+fun localAddresses(context: Context): List<Inet4Address> {
     val manager = context.getSystemService(ConnectivityManager::class.java)
     // The home Wi-Fi is not always the active network, for example when it has no internet access.
     @Suppress("DEPRECATION")
@@ -19,6 +19,7 @@ fun localHosts(context: Context): List<String> {
     }
     return networks.flatMap { manager.getLinkProperties(it)?.linkAddresses.orEmpty() }
         .mapNotNull { it.address as? Inet4Address }
-        .flatMap(::neighbors)
-        .distinct()
 }
+
+/** The other addresses in the local network. */
+fun localHosts(context: Context): List<String> = localAddresses(context).flatMap(::neighbors).distinct()

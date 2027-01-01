@@ -2,6 +2,7 @@ package com.tenaciouscast.smb
 
 import com.tenaciouscast.core.FoundDrive
 import com.tenaciouscast.core.SourceException
+import com.tenaciouscast.core.neighbors
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

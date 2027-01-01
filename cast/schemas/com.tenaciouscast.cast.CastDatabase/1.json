@@ -1,0 +1,66 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "76b3cfeacd04967f28e3dcad9db4165b",
+    "entities": [
+      {
+        "tableName": "cast_device",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`castId` TEXT NOT NULL, `name` TEXT NOT NULL, `model` TEXT NOT NULL, `host` TEXT, `lastSeenMs` INTEGER NOT NULL, `channel` TEXT NOT NULL, `lastUsedMs` INTEGER NOT NULL, PRIMARY KEY(`castId`))",
+        "fields": [
+          {
+            "fieldPath": "castId",
+            "columnName": "castId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "model",
+            "columnName": "model",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "host",
+            "columnName": "host",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastSeenMs",
+            "columnName": "lastSeenMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "channel",
+            "columnName": "channel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUsedMs",
+            "columnName": "lastUsedMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "castId"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '76b3cfeacd04967f28e3dcad9db4165b')"
+    ]
+  }
+}

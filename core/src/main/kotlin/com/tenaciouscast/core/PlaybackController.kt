@@ -53,8 +53,9 @@ class PlaybackController(
         mutableState.value = step.state
         onState(step.state)
         val new = step.state
-        // A status that changes only the position is not useful in the log.
-        if (event !is PlaybackEvent.Cast || step.commands.isNotEmpty() || old.summary() != new.summary()) {
+        // A status that changes only the position, and an old timer, are not useful in the log.
+        val isRoutine = event is PlaybackEvent.Cast || event is PlaybackEvent.TimerEnded
+        if (!isRoutine || step.commands.isNotEmpty() || old.summary() != new.summary()) {
             log.info("${old.phase} -> ${new.phase} pause=${new.pause} player=${new.player} event=$event")
         }
         if (new.problem != null && new.problem != old.problem) {
