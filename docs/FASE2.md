@@ -1,6 +1,8 @@
 # Phase 2 results
 
-Last update: 2027-01-01. **The exit criterion passed:** a compatible file plays to the end with the app closed and the screen off, with the Cast SDK and with `DirectCastGateway`. The checks used the Cast status, the app log and the camera.
+Last update: 2027-01-01. **The exit criterion passed:** a compatible file plays to the end with the app closed and the screen off, with the Cast SDK and with `DirectCastGateway`. The checks used the Cast status, the app log and the camera. The videos were 4 min 30 s and 10 min long.
+
+**An additional 2-hour run did not pass.** The Chromecast went to `PAUSED` after 1 h 41 min. The app did not send this command. The cause is not known.
 
 Full report: [phase 2 tests](test-reports/2027-01-01-phase2.md).
 
@@ -46,13 +48,13 @@ The user approved these changes to the design. `docs/DESIGN.md` contains them.
 3. **A different app on the TV.** The Cast SDK reports it as a session end with code 2055. The app must read the reason, not only the code.
 4. **Position during a load.** The first status after a load can have position 0. The app keeps the start position until the seek is complete.
 5. **Standby values.** This Chromecast does not send the standby and active input values. Thus the app can find "TV off" only from a lost connection.
-6. **Pause with no command.** It occurred one time, 6.6 s after the start. Phase 0 had the same effect. The cause is not known.
+6. **Pause with no command.** It occurred two times: 6.6 s after the start, and after 1 h 41 min. Phase 0 had the same effect, one time after 1 h 37 min. In the long run, the TV stayed on, and the network and the connection were correct. Thus TV standby is not the cause of that pause. Ask first if a person paused the video.
 
 ## Limits
 
 - After an interruption, the HTTP server closes after 30 minutes, also if the TV still plays.
 - The app does not continue after Android stops its process. Phase 3 adds this.
-- The app keeps the wake lock and the Wi-Fi lock during a pause. After a pause of 30 minutes, it stops playback and closes the player on the TV. The position is then lost until phase 4.
+- The app keeps the wake lock and the Wi-Fi lock during a pause. After a pause of 30 minutes, it stops playback. In the one long pause that was measured, the Chromecast closed the player earlier, after 20 minutes. In the two cases, the position is lost. Phase 4 saves it.
 - The user cannot change the Chromecast during playback, only in the states "Idle" and "Interrupted". Phase 6 adds the switch.
 - The app does not check the codecs before phase 5. An incompatible video can give a black screen with the status `PLAYING`.
 - Media buttons: the system command had no effect in the test. Headset buttons are not tested.
@@ -63,7 +65,7 @@ The user approved these changes to the design. `docs/DESIGN.md` contains them.
 | --- | --- | --- |
 | M1 | Start a video. Swipe the app away from recent apps. | Playback continues. The notification stays. |
 | M2 | Accept the battery exemption when the app asks for it | The message does not show again |
-| M3 | Play a full movie from the real drive, with the phone locked | It plays to the end |
+| M3 | Play a full movie from the real drive, with the phone locked. Do not use the remote control or other phones. | It plays to the end. If it pauses, write down the time. |
 | M4 | Turn the TV to standby during playback. Wait 2 minutes. Turn it on again. | The app shows a pause or "TV off". It does not restart playback by itself. |
 | M5 | Turn the phone Wi-Fi off for 60 s, then on. Tap "Try again". | The state is "Interrupted". After the tap, playback continues from the same position. |
 | M6 | Unplug the Chromecast. Plug it in again. Wait until it starts. Tap "Try again". | The same as M5 |
