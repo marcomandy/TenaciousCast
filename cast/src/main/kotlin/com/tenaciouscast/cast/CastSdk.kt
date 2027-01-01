@@ -3,6 +3,7 @@ package com.tenaciouscast.cast
 import android.content.Context
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -38,6 +39,7 @@ internal class CastSdk(context: Context, private val scope: CoroutineScope, priv
     private val loaded = CompletableDeferred<CastContext?>()
     private val router by lazy { MediaRouter.getInstance(app) }
     private var isScanning = false
+    private var selector: MediaRouteSelector? = null
 
     /** The time of the scan start. It is null when the scan is off. */
     var scanStartMs: Long? = null
@@ -75,9 +77,10 @@ internal class CastSdk(context: Context, private val scope: CoroutineScope, priv
         isScanning = true
         scanStartMs = SystemClock.elapsedRealtime()
         scope.launch {
-            val selector = context()?.mergedSelector ?: return@launch
+            val wanted = context()?.mergedSelector ?: return@launch
+            selector = wanted
             if (!isScanning) return@launch
-            router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+            router.addCallback(wanted, callback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
             update()
         }
     }
@@ -92,9 +95,9 @@ internal class CastSdk(context: Context, private val scope: CoroutineScope, priv
     fun route(castId: String): MediaRouter.RouteInfo? =
         if (isHidden) null else routes().firstOrNull { (_, device) -> normalizeId(device.deviceId) == castId }?.first
 
-    private fun routes() = router.routes.mapNotNull { route ->
-        CastDevice.getFromBundle(route.extras)?.let { route to it }
-    }
+    /** An active session has a second route, with a random device ID. This route does not match the selector. */
+    private fun routes() = selector?.let { wanted -> router.routes.filter { it.matchesSelector(wanted) } }.orEmpty()
+        .mapNotNull { route -> CastDevice.getFromBundle(route.extras)?.let { route to it } }
 
     private fun update() {
         devices.value = if (isHidden) emptyMap() else routes().map { (_, device) ->

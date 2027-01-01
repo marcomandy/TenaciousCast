@@ -46,7 +46,7 @@
     <string name="forward_10">Avanti di 10 secondi</string>
     <string name="playback_channel">Riproduzione</string>
     <string name="control">Controllo</string>
-    <string name="nothing_plays">Nessun video. Apri un disco e tocca un video.</string>
+    <string name="nothing_plays">Nessun video. Apri un’unità e tocca un video.</string>
     <string name="status_preparing">Apertura del video…</string>
     <string name="status_connecting">Collegamento a %1$s…</string>
     <string name="status_loading">%1$s carica il video…</string>
