@@ -1,43 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Test lab code from phase 0. Phase 2 removes it. -->
+<!-- Only for the test lab. Release builds do not contain this. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- The "verify" action reads from the HTTP server of the app. -->
+    <application android:usesCleartextTraffic="true">
 
-    <!-- The "verify" action reads from the HTTP server on 127.0.0.1. -->
-    <application
-        android:largeHeap="true"
-        android:usesCleartextTraffic="true">
-
-        <meta-data
-            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="com.tenaciouscast.app.lab.CastOptionsProvider" />
-
-        <!-- showWhenLocked lets the test lab start tests on a locked phone. Release builds do not have this. -->
+        <!-- showWhenLocked lets the test lab use the app on a locked phone. -->
         <activity
             android:name=".MainActivity"
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
         <activity
-            android:name=".lab.LabActivity"
+            android:name=".lab.AdbActivity"
             android:exported="true"
-            android:launchMode="singleTask"
             android:showWhenLocked="true"
             android:taskAffinity="com.tenaciouscast.app.lab"
-            android:theme="@android:style/Theme.DeviceDefault.DayNight"
-            android:turnScreenOn="true"
-            android:windowSoftInputMode="stateHidden" />
-
-        <service
-            android:name=".lab.LabService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback|connectedDevice" />
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

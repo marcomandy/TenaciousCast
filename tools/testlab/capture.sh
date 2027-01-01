@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Takes a photo of the TV with the phone. Usage: capture.sh NAME [OUTPUT_FOLDER]
 set -euo pipefail
-PHONE="${PHONE:-192.168.1.99:5555}"
+PHONE="${PHONE:?Set PHONE to the adb address of the phone}"
 PACKAGE=com.tenaciouscast.testlab
 NAME="$1"
 OUT="${2:-.}"

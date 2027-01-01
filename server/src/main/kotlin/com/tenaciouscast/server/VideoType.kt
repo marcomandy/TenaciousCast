@@ -12,6 +12,8 @@ object VideoType {
 
     fun isVideo(fileName: String) = fileName.substringAfterLast('.', "").lowercase() in types
 
+    fun mime(extension: String) = of(extension).toString()
+
     internal fun of(extension: String) =
         types[extension.lowercase()]?.let { ContentType("video", it) } ?: ContentType.Application.OctetStream
 }

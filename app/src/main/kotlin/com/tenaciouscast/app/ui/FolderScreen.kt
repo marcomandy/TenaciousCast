@@ -35,7 +35,13 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun FolderScreen(model: FolderViewModel, title: String, onBack: () -> Unit, onOpen: (RemoteEntry) -> Unit) {
+fun FolderScreen(
+    model: FolderViewModel,
+    title: String,
+    onBack: () -> Unit,
+    onOpen: (RemoteEntry) -> Unit,
+    onPlay: (RemoteEntry) -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     var details by remember { mutableStateOf<RemoteEntry?>(null) }
 
@@ -61,7 +67,7 @@ fun FolderScreen(model: FolderViewModel, title: String, onBack: () -> Unit, onOp
                     Text(stringResource(R.string.empty_folder), Modifier.padding(padding).padding(16.dp))
                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     items(current.entries, key = { it.path }) { entry ->
-                        Entry(entry) { if (entry.isDirectory) onOpen(entry) else details = entry }
+                        Entry(entry, onInfo = { details = entry }) { if (entry.isDirectory) onOpen(entry) else onPlay(entry) }
                     }
                 }
             }
@@ -82,10 +88,13 @@ fun FolderScreen(model: FolderViewModel, title: String, onBack: () -> Unit, onOp
 }
 
 @Composable
-private fun Entry(entry: RemoteEntry, onClick: () -> Unit) = ListItem(
+private fun Entry(entry: RemoteEntry, onInfo: () -> Unit, onClick: () -> Unit) = ListItem(
     headlineContent = { Text(entry.name) },
     supportingContent = if (entry.isDirectory) null else ({ Text(fileSize(entry)) }),
     leadingContent = { Icon(painterResource(if (entry.isDirectory) R.drawable.folder else R.drawable.movie), null) },
+    trailingContent = if (entry.isDirectory) null else ({
+        IconButton(onInfo) { Icon(painterResource(R.drawable.info), stringResource(R.string.details)) }
+    }),
     modifier = Modifier.clickable(onClick = onClick),
 )
 

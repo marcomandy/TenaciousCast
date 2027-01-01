@@ -7,8 +7,12 @@ import com.tenaciouscast.app.drives.DriveRepository
 import com.tenaciouscast.app.drives.driveSettingsStore
 import com.tenaciouscast.app.drives.keystoreKey
 import com.tenaciouscast.app.drives.localHosts
+import com.tenaciouscast.app.playback.Playback
 import com.tenaciouscast.smb.SmbDiscovery
 import com.tenaciouscast.smb.SmbNetworkSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class App : Application() {
     val drives by lazy {
@@ -20,6 +24,11 @@ class App : Application() {
     }
 
     val discovery by lazy { SmbDiscovery(AppLog, { localHosts(this) }) }
+
+    /** Lives as long as the process. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val playback by lazy { Playback(this, scope, drives) }
 
     override fun onCreate() {
         super.onCreate()

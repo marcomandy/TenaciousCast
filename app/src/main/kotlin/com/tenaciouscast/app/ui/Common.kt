@@ -22,6 +22,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import com.tenaciouscast.app.R
+import com.tenaciouscast.app.playback.text
 import com.tenaciouscast.core.SourceException
 
 @Composable
@@ -60,12 +61,4 @@ fun AppScreen(
 )
 
 @Composable
-fun errorText(error: SourceException) = stringResource(
-    when (error) {
-        is SourceException.Unreachable -> R.string.error_unreachable
-        is SourceException.AccessDenied -> R.string.error_access_denied
-        is SourceException.NotFound -> R.string.error_not_found
-        is SourceException.ReadOnly -> R.string.error_read_only
-        is SourceException.Other -> R.string.error_other
-    },
-)
+fun errorText(error: SourceException) = stringResource(error.text())
