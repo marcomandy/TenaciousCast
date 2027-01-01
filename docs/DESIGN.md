@@ -1,6 +1,6 @@
 # TenaciousCast: design document
 
-Owner: Marco Mandia · Last update: 2026-12-31
+Owner: Marco Mandia · Last update: 2027-01-01
 
 This document uses Simplified Technical English. Keep it in this style when you change it.
 
@@ -79,7 +79,8 @@ A compatible file goes from the SMB reader to the HTTP server. A file that needs
 | HTTP server | Ktor server, CIO engine | Native coroutines. We write and test the `Range` handling. |
 | Cast | `play-services-cast-framework`, Default Media Receiver | No receiver registration. No receiver to host. |
 | Transcoding | [`dev.ffmpegkit-maintained:ffmpeg-kit-full`](https://github.com/ffmpegkit-maintained/ffmpeg), 8.1.x | The original FFmpegKit is retired. This fork is on Maven Central with an LGPL license. |
-| Local data | DataStore, and Room from phase 2 | DataStore: drives and settings. Room: queue, pending progress, cache, Chromecast registry. |
+| Local data | DataStore, and Room 3 (`androidx.room3`) from phase 2 | Room 2 is in maintenance mode. DataStore: drives and settings. Room: queue, pending progress, cache, Chromecast registry. |
+| Notification | `MediaSession` and `Notification.MediaStyle` of Android | No Media3: the app has no local player |
 | Navigation | Navigation 3 | The app owns the back stack as a list |
 
 Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.versions.toml` during phase 0.
@@ -98,7 +99,7 @@ Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.ver
 
 The first three modules are pure Kotlin. Claude Code can test them on the PC with no phone.
 
-Until phase 2, `app/src/debug` contains the playback code of phase 0. It tests the new modules with a real Chromecast. It is throwaway code, and release builds do not contain it. Phase 2 removes it.
+`app/src/debug` contains only `AdbActivity` and its tools. It has no screen. It lets the test lab control the app with `adb`, through the same functions as the UI. Release builds do not contain it.
 
 ## SMB1 access and HTTP server
 
@@ -269,7 +270,7 @@ This is the largest risk of the project. If Android suspends the network or the 
 
 - The service starts when the user taps play, while the app is visible.
 - Use one notification only. Create it with `MediaSession`: play/pause, ±10 s, next, stop. Disable the Cast SDK notification and media session, so there are not two.
-- In pause, the service stays active for 30 minutes. Then it saves the position and releases all resources.
+- In pause, and in the state "Interrupted", the service stays active for 30 minutes. Then it saves the position and releases all resources.
 - Samsung, Xiaomi and other manufacturers add their own limits. The app has a screen that checks the exemption and the permissions, and opens the correct settings.
 
 The app is for personal use and is installed directly. Thus it can ask for the battery exemption. Google Play limits this request.
@@ -280,7 +281,7 @@ The app does not depend on one discovery method. When the app sees a Chromecast 
 
 Standard discovery uses mDNS: multicast announcements on port 5353. Routers, mesh repeaters, IGMP snooping, band steering and client isolation can drop or filter them, also when all devices are on. This is why some apps see one device and not another, or only the Nest devices.
 
-### Four channels, one registry
+### Five channels, one registry
 
 | Channel | How it works | When it helps |
 | --- | --- | --- |
@@ -288,6 +289,9 @@ Standard discovery uses mDNS: multicast announcements on port 5353. Routers, mes
 | Own mDNS | Parallel browse of `_googlecast._tcp`, with `MulticastLock`. Queries repeat every 10 s for 1 minute. | When the SDK is slow or misses an announcement |
 | Direct mDNS query | Unicast mDNS query to the known IP address. The reply comes back directly. | When the router drops multicast. Test it in phase 0. |
 | IP probe | TCP connection to port 8009 of the known IP address | Shows if the device is on and reachable, also when it does not announce itself |
+| Network scan | TCP connection to port 8009 of each address in the same /24 network, as in "Drive discovery" | Finds devices that the app never saw, when the router drops multicast |
+
+The network scan starts when the picker opens, and when the user taps "Search again". It never runs during playback. For each address that replies, the app gets the identity: Cast ID, name, model and capabilities. It uses a direct mDNS query first. If there is no reply, it sends `GET_DEVICE_INFO` on port 8009. The capabilities show if the device has video.
 
 The registry is in Room. For each device it keeps: Cast ID, name, model, last IP address, last seen time and the channel that saw it. The Cast ID is the key, not the name or the IP address. Thus a renamed device, or a device with a new IP address, stays the same device.
 
@@ -296,7 +300,7 @@ The registry is in Room. For each device it keeps: Cast ID, name, model, last IP
 The app uses its own picker, not the standard Cast button dialog. It shows all registry devices with a clear status:
 
 - **Ready:** the Cast SDK sees it. The user can select it now.
-- **Searching:** reachable by IP, but not announced yet. The app sends direct queries again, usually for a few seconds.
+- **Searching:** reachable by IP, but not announced yet. The app sends direct queries again, usually for a few seconds. The user can select it: if the Cast SDK does not find it in time, the app uses `DirectCastGateway`.
 - **Unreachable:** no reply. Probably off or on a different network.
 
 The picker shows only devices with video. It hides Nest speakers. It shows Nest Hub devices, because they have a screen. The user can also add a device manually by IP address.
@@ -307,7 +311,8 @@ The Cast SDK opens sessions only with devices that it found. It does not accept 
 
 - It uses the Cast v2 protocol directly: TLS on port 8009, protobuf messages, launch of the Default Media Receiver (`CC1AD845`).
 - Libraries such as pychromecast use the same method. They accept a list of known IP addresses when mDNS does not work.
-- Use it only if the device replies on port 8009 and the SDK does not find it within 15 s.
+- Use it only if the device replies on port 8009 and the SDK does not find it within 15 s. This time starts when the SDK scan starts, not at the tap.
+- The app writes the protobuf message with its own small codec. There is only one message, thus a library is not necessary.
 - Google does not document this protocol. The rest of the app must not know which gateway is active. The state machine gets the same events.
 
 Recovery uses the registry. If the Chromecast does not announce itself again, the app immediately tries its last IP address. It does not wait for discovery.
@@ -357,7 +362,7 @@ The app must tell the two cases apart. An app that restarts a video that the use
 
 | Signal | Meaning | Action |
 | --- | --- | --- |
-| Pause from the TV remote or Google Home | User decision | Set the intent to "pause" |
+| Pause that the app did not send | User decision, or the TV went off | Set the intent to "pause". See "External pause". |
 | `IDLE` with reason `FINISHED` | End of video | Mark as watched. Play the next video. |
 | `IDLE` with reason `CANCELED` | User decision | Save the position. Go to Idle. |
 | `IDLE` with reason `INTERRUPTED` | New load | Ignore it if the app sent the load. Otherwise go to Idle. |
@@ -368,6 +373,23 @@ The app must tell the two cases apart. An app that restarts a video that the use
 | The phone IP address changes | Failure | Load again with the new URL |
 
 Each load has an incremental ID in `customData`. The controller discards events with an old ID. Thus a late message does not cancel a recovery in progress.
+
+### External pause
+
+A TV that goes to standby can look the same as a pause by the user. The standby value of the Chromecast is not sufficient: in phase 0, it was `True` also during normal playback. Thus the app uses only changes, and a time limit.
+
+- Each pause that the app did not send is an "external pause".
+- It becomes "TV off" if one of these events occurs in the next 2 minutes: the standby or active input state changes, or the connection to the Chromecast ends.
+- In the two cases, the intent stays "pause". The app never starts playback again by itself, also during recovery. It shows the cause, and the user continues with one tap.
+- Thus an incorrect classification changes only the message.
+
+### Connection retry
+
+In phase 0, a session ended immediately after the connection. If the connection ends before the Chromecast accepts the video, the app tries again after 1 s, then after 2 s. After three failed attempts, it shows an error.
+
+### Interrupted state (phase 2)
+
+Until phase 3, the app does not recover by itself. After a failure, the state is "Interrupted". It keeps the video, the position, the Chromecast and the cause. The user taps "Try again". Phase 3 replaces this state with "Recovering" and "Waiting".
 
 ### Recovery sequence
 
