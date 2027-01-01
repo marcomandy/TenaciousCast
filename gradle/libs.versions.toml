@@ -1,4 +1,4 @@
-# All versions were checked online on 2026-12-31.
+# All versions were checked online on 2026-12-31. Room and KSP: 2027-01-01.
 [versions]
 agp = "9.5.3"
 kotlin = "2.5.0"
@@ -15,6 +15,8 @@ lifecycle = "2.11.1"
 navigation3 = "1.2.2"
 datastore = "1.3.0"
 serialization = "1.13.0"
+room = "3.0.3"
+ksp = "2.3.16"
 ffmpegkit = "8.1.9"
 
 [libraries]
@@ -38,10 +40,14 @@ ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 cast-framework = { module = "com.google.android.gms:play-services-cast-framework", version.ref = "cast" }
 mediarouter = { module = "androidx.mediarouter:mediarouter", version.ref = "mediarouter" }
 ffmpeg-kit = { module = "dev.ffmpegkit-maintained:ffmpeg-kit-full", version.ref = "ffmpegkit" }
+room-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room" }
+room-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
