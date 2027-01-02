@@ -39,7 +39,7 @@ class LibraryScanner(private val log: Log, private val isPlaying: () -> Boolean)
                     log.error("The scan ignored a folder", e)
                     return
                 }
-                val videos = entries.filter { !it.isDirectory && VideoFiles.isPlayable(it.name) }
+                val videos = entries.filter { !it.isDirectory && VideoFiles.isPlayable(it.name, it.sizeBytes) }
                 found += videos.map { LibraryFile(RemotePath.join(relative, it.name), it.sizeBytes, it.modifiedAtMs) }
                 onFolder(synchronized(found) { found.toList() })
                 entries.filter { it.isDirectory && !it.name.startsWith(".") && !it.name.startsWith("$") }.forEach {

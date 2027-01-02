@@ -5,15 +5,17 @@ import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
 import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.FFprobeKit
 import com.arthenica.ffmpegkit.ReturnCode
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Runs one phase 0 experiment and writes the result to the log.
- * Extras: `mode` is `codecs`, `ffmpeg` or `cast`.
- * `ffmpeg` uses `name` and `args`. `cast` uses `host` and the optional `url`.
+ * Runs one experiment and writes the result to the log.
+ * Extras: `mode` is `codecs`, `ffmpeg`, `probe` or `cast`.
+ * `ffmpeg` uses `args` and the input: `name` (a file) or `url`. `cancel` stops it after some seconds.
+ * `probe` uses `url`. `cast` uses `host` and the optional `url`.
  */
 class SpikeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,6 +29,7 @@ class SpikeActivity : Activity() {
                 when (intent.getStringExtra("mode")) {
                     "codecs" -> codecs()
                     "ffmpeg" -> ffmpeg()
+                    "probe" -> probe()
                     "cast" -> DirectCast(intent.getStringExtra("host")!!).run(intent.getStringExtra("url"))
                 }
             } catch (e: Exception) {
@@ -51,18 +54,33 @@ class SpikeActivity : Activity() {
 
     private fun ffmpeg() {
         val folder = getExternalFilesDir(null)!!
-        val input = File(folder, intent.getStringExtra("name")!!)
+        val input = intent.getStringExtra("url") ?: File(folder, intent.getStringExtra("name")!!).path
         val output = File(folder, "out.mp4")
         val before = intent.getStringExtra("before").orEmpty()
-        val arguments = "-hide_banner -y $before -i ${input.path} ${intent.getStringExtra("args")} " +
+        val arguments = "-hide_banner -y $before -i $input ${intent.getStringExtra("args")} " +
             "-movflags +faststart -f mp4 ${output.path}"
         val begin = System.nanoTime()
+        val cancelSeconds = intent.getIntExtra("cancel", 0)
+        if (cancelSeconds > 0) thread {
+            Thread.sleep(cancelSeconds * 1000L)
+            FFmpegKit.cancel()
+        }
         val session = FFmpegKit.execute(arguments)
         val seconds = (System.nanoTime() - begin) / 1e9
         val success = ReturnCode.isSuccess(session.returnCode)
         val text = String.format(Locale.ROOT, "time=%.1fs output=%d", seconds, output.length())
-        Log.i(TAG, "FFMPEG ${input.name} [${intent.getStringExtra("args")}] success=$success $text")
+        Log.i(TAG, "FFMPEG ${input.substringAfterLast('/')} [${intent.getStringExtra("args")}] success=$success $text")
         if (!success) session.output.orEmpty().lines().takeLast(12).forEach { Log.e(TAG, "FFMPEG $it") }
+    }
+
+    private fun probe() {
+        val begin = System.nanoTime()
+        val session = FFprobeKit.executeWithArguments(
+            arrayOf("-v", "error", "-of", "json", "-show_format", "-show_streams", intent.getStringExtra("url")!!),
+        )
+        val seconds = (System.nanoTime() - begin) / 1e9
+        Log.i(TAG, String.format(Locale.ROOT, "PROBE code=%s time=%.1fs", session.returnCode, seconds))
+        session.output.orEmpty().lines().forEach { Log.i(TAG, "PROBE $it") }
     }
 
     companion object {

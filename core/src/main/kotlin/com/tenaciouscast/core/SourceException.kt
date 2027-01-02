@@ -11,5 +11,14 @@ sealed class SourceException(message: String, cause: Throwable?) : IOException(m
     class AccessDenied(message: String, cause: Throwable? = null) : SourceException(message, cause)
     class NotFound(message: String, cause: Throwable? = null) : SourceException(message, cause)
     class ReadOnly(message: String, cause: Throwable? = null) : SourceException(message, cause)
+
+    /** The Chromecast cannot play the video, and the app cannot convert it. */
+    class Unsupported(message: String) : SourceException(message, null)
+
+    /** The phone has no space for the converted file. */
+    class NoSpace(message: String) : SourceException(message, null)
+
+    /** FFmpeg failed. The drive is not the cause. */
+    class ConversionFailed(message: String, cause: Throwable? = null) : SourceException(message, cause)
     class Other(message: String, cause: Throwable? = null) : SourceException(message, cause)
 }

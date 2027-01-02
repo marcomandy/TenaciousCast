@@ -32,6 +32,9 @@
     <string name="error_not_found">The share, folder or file does not exist.</string>
     <string name="error_read_only">The drive does not permit writes.</string>
     <string name="error_other">The drive reported an error. The log contains the details.</string>
+    <string name="error_unsupported">This Chromecast cannot play the video, and the app cannot convert it.</string>
+    <string name="error_no_space">The phone has not sufficient free space to prepare the video.</string>
+    <string name="error_conversion">The app could not prepare the video. The log contains the details.</string>
     <string name="search_drives">Search the network</string>
     <string name="searching">Search for drives…</string>
     <string name="no_drives_found">No SMB1 drives found. You can type the address.</string>

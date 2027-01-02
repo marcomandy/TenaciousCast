@@ -1,6 +1,6 @@
 # TenaciousCast: design document
 
-Owner: Marco Mandia · Last update: 2027-01-01
+Owner: Marco Mandia · Last update: 2027-01-02
 
 This document uses Simplified Technical English. Keep it in this style when you change it.
 
@@ -191,10 +191,15 @@ Compatibility depends on the Chromecast model. For example, HEVC plays on Chrome
 | Chromecast Ultra | up to 4.2: 1080p60 | up to 5.1: 4K60 | VP8, VP9, HDR10, Dolby Vision |
 | Chromecast with Google TV | up to 5.1: 4K30 | up to 5.1: 4K60 | VP9 |
 | Google TV Streamer | up to 5.2: 4K60 | up to 5.1: 4K60 | VP9, AV1 |
+| Nest Hub | up to 4.1: 720p60 | No | VP9 720p60 |
+| Nest Hub Max | up to 4.1: 720p30 | No | VP9 720p30 |
 
 Source: [Google Cast supported media](https://developers.google.com/cast/docs/media). The listed video containers are MP4, WebM and MPEG-TS. **MKV and AVI are not listed.** HEVC is not supported in MPEG-TS.
 
-Read the model from `CastDevice.getModelName()`. An unknown model, or the HD version of Chromecast with Google TV, gets the safe profile: H.264 at 1080p30 and stereo AAC audio.
+Read the model from `CastDevice.getModelName()`. An unknown model, or the HD version of Chromecast with Google TV, gets the safe profile: H.264 at 1080p30 or 720p60, and stereo AAC audio.
+
+- **Generations 1, 2 and 3 have the same model name,** `Chromecast`. The app cannot tell them apart. Thus they all get the safe profile. The result: a 1080p60 video gets a transcode also for generation 3.
+- **Size and frame rate decide, not the level in the file.** Encoders often write a level that is too high. In phase 5, a 1080p30 file with level 5.1 played on generation 1.
 
 ### Action for each file
 
@@ -203,15 +208,17 @@ Always select the lowest-cost action that makes the file compatible.
 | Condition | Action | Cost |
 | --- | --- | --- |
 | Container, video and audio are compatible | **Direct** | None |
-| Only the container is not compatible (usually MKV with H.264 and AAC) | **Remux** to MP4, no re-encode | One full read: 4 GB at 10 MB/s takes approximately 7 minutes |
-| Audio is DTS, TrueHD, FLAC or similar | **Audio only** to AAC, copy the video | A little more than a remux |
+| Only the container is not compatible (for example MOV with H.264 and AAC) | **Remux** to MP4, no re-encode | One full read: 4 GB at 10 MB/s takes approximately 7 minutes |
+| Audio is DTS, TrueHD, AC-3, or has more than two channels | **Audio only** to AAC, copy the video | A little more than a remux |
 | The preferred language is not the first audio track | **Remux** with the selected track | Same as remux |
-| Video is not compatible (HEVC on 3rd gen., 10-bit H.264, XviD, resolution too high) | **Full** transcode to H.264 with the hardware encoder | High. In phase 0: 1.0x to 1.4x of real time for 1080p HEVC. |
+| Video is not compatible (HEVC on 3rd gen., 10-bit H.264, XviD, interlaced, resolution too high) | **Full** transcode to H.264 with the hardware encoder | High. In phase 0: 1.0x to 1.4x of real time for 1080p HEVC. |
 
-- **AC-3 and E-AC-3** also depend on the TV and the audio system. By default, convert them to AAC. A setting for each device enables passthrough.
+- **AC-3 and E-AC-3** also depend on the TV and the audio system. By default, convert them to AAC. A switch for each device enables passthrough. It is in the Chromecast picker.
+- **Audio language:** the language of the phone. If no track has it, use the first track. The Settings screen of phase 8 adds a selection.
 - **Status is not proof of a picture.** In phase 0, HEVC and XviD gave a black screen, but the Cast status was `PLAYING` with no error. Thus the profile must select the action before the load. The recovery logic cannot detect this problem.
-- **Direct MKV** can work, but it is not documented. Phase 0 tests it on real devices. If it is reliable, the profile of that model enables it.
-- **HDR to SDR devices** needs color conversion. The first version shows it as not supported.
+- **Direct MKV** is not documented by Google, but it plays on generations 1 and 3 (tests of phase 0 and 5). Thus all profiles permit it. Without it, each MKV needs some minutes of preparation. If a model refuses an MKV, the app uses the next action by cost.
+- **HDR to SDR devices** needs color conversion. The first version shows it as not supported, and the queue stops with a message.
+- **Small `.ts` files:** TypeScript source code has the same extension as MPEG-TS. The app ignores `.ts` files below 1 MB.
 
 ### Bitrate peaks
 
@@ -244,7 +251,12 @@ ffmpeg -i "http://127.0.0.1:8899/v/TOKEN/ID.mkv" \
   -movflags +faststart -f mp4 ID.part
 ```
 
-For audio only, add `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use `-pix_fmt nv12 -c:v h264_mediacodec`. The phase 0 phone needs `nv12`. Always stay within H.264 High 4.1 (1080p30 or 720p60) with stereo AAC audio. Thus one transcoded file plays on all models.
+For audio only, use `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use the filter `format=nv12` and `-c:v h264_mediacodec`. The phase 0 phone needs `nv12`. Always stay within 1080p30 with stereo AAC audio. Thus one transcoded file plays on all models. Only a Nest Hub needs its own file with 720p.
+
+- A source with 50 or 60 frames each second gets half of its frames. Thus the motion stays regular.
+- Interlaced videos go through `yadif`. Videos with pixels that are not square (DVD, DV) get square pixels.
+- Bitrate: 6 Mbit/s for 1080p, 3.5 Mbit/s for 720p and 1.8 Mbit/s for SD.
+- Large videos use the hardware decoder. If it fails, the app tries again one time with the software decoder.
 
 The cache has a configurable limit. The default is 20 GB. It deletes the least recently used files first. It never deletes the current video or the next video.
 

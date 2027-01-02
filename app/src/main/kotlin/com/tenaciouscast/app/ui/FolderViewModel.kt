@@ -52,7 +52,7 @@ class FolderViewModel(
     companion object {
         /** Shows folders first, then videos. Does not show hidden files and other files. */
         fun visible(entries: List<RemoteEntry>) = entries
-            .filter { !it.name.startsWith(".") && (it.isDirectory || VideoFiles.isVideo(it.name)) }
+            .filter { !it.name.startsWith(".") && (it.isDirectory || VideoFiles.isVideo(it.name, it.sizeBytes)) }
             .sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy(NaturalOrder) { it.name })
     }
 }

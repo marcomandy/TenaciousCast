@@ -15,6 +15,9 @@ fun SourceException.text() = when (this) {
     is SourceException.AccessDenied -> R.string.error_access_denied
     is SourceException.NotFound -> R.string.error_not_found
     is SourceException.ReadOnly -> R.string.error_read_only
+    is SourceException.Unsupported -> R.string.error_unsupported
+    is SourceException.NoSpace -> R.string.error_no_space
+    is SourceException.ConversionFailed -> R.string.error_conversion
     is SourceException.Other -> R.string.error_other
 }
 

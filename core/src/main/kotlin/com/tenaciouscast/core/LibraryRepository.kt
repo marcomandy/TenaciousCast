@@ -213,7 +213,7 @@ class LibraryRepository(
     /** The videos of the folder from [video], for a video that is not in the library. */
     suspend fun folderQueue(video: VideoRef): List<VideoRef> {
         val names = drives.source(video.driveId).list(RemotePath.parent(video.path))
-            .filter { !it.isDirectory && (VideoFiles.isPlayable(it.name) || it.path == video.path) }
+            .filter { !it.isDirectory && (VideoFiles.isPlayable(it.name, it.sizeBytes) || it.path == video.path) }
         return folderOrder(names.map { it.path }).dropWhile { it != video.path }.map { VideoRef(video.driveId, it) }
     }
 

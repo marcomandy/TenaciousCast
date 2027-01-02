@@ -12,9 +12,15 @@ object VideoFiles {
 
     fun isVideo(name: String) = extension(name) in types
 
+    /** TypeScript source code also has the extension "ts". A real recording is larger. */
+    fun isVideo(name: String, sizeBytes: Long) = isVideo(name) && (extension(name) != "ts" || sizeBytes >= MINIMUM_TS_BYTES)
+
     /** Null means that the type is not known. */
     fun subtype(extension: String) = types[extension.lowercase()]
 
     /** Hidden files, samples and trailers are not in the library and not in the queue. */
-    fun isPlayable(name: String) = isVideo(name) && !name.startsWith(".") && !MediaNames.isExtra(name)
+    fun isPlayable(name: String, sizeBytes: Long) =
+        isVideo(name, sizeBytes) && !name.startsWith(".") && !MediaNames.isExtra(name)
+
+    private const val MINIMUM_TS_BYTES = 1_000_000L
 }

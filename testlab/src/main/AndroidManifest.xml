@@ -6,6 +6,7 @@
 
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:label="TenaciousCast test lab"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- The activity shows above the lock screen. It does not unlock the phone. -->

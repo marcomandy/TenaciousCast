@@ -6,7 +6,7 @@ object LibraryClassifier {
         kind: RootKind, rootName: String, files: List<LibraryFile>, corrections: Map<String, Correction> = emptyMap(),
     ): Library {
         val root = Folder("", rootName)
-        files.filter { VideoFiles.isPlayable(RemotePath.name(it.path)) }.forEach { root.add(it) }
+        files.filter { VideoFiles.isPlayable(RemotePath.name(it.path), it.sizeBytes) }.forEach { root.add(it) }
         val rules = Rules(corrections.filterValues { it.kind != FolderKind.AUTO })
         val items = if (kind == RootKind.SERIES) rules.seriesRoot(root) else rules.moviesRoot(root)
         return Library(items.sortedWith { a, b -> NaturalOrder.compare(a.title, b.title) })
