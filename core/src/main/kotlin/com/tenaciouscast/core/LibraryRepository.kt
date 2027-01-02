@@ -173,6 +173,11 @@ class LibraryRepository(
 
     private val writeMutex = Mutex()
 
+    init {
+        // Android can stop the app during the first scan. Then the library has no content.
+        scope.launch { store.roots().first().filter { it.index.updatedAtMs == 0L }.forEach { refresh(it.key) } }
+    }
+
     /** The index on the drive is a copy. Thus an error does not change the library on the phone. */
     private suspend fun writeIndex(key: RootKey) = writeMutex.withLock {
         try {
@@ -180,6 +185,8 @@ class LibraryRepository(
             val source = drives.source(key.driveId)
             readIndex(source, key)?.let { remote -> save(key) { it.withCorrectionsOf(remote) } }
             val index = stored(key)?.index ?: return@withLock
+            // The first scan is not complete. An empty index has no use for a different phone.
+            if (index.updatedAtMs == 0L && index.corrections.isEmpty()) return@withLock
             val bytes = withContext(dispatcher) { index.encode(RemotePath.name(key.path), device) }
             source.writeSmallFile(RemotePath.join(key.path, AppFiles.LIBRARY), bytes)
         } catch (e: SourceException) {

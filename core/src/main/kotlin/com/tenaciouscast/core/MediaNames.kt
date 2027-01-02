@@ -68,7 +68,7 @@ object MediaNames {
         RegexOption.IGNORE_CASE,
     )
     private val languageTag = Regex("(?<![\\p{L}\\d])(?:ITA|ENG)(?![\\p{L}\\d])")
-    private val siteTag = Regex("\\[[^\\]]*]|\\{[^}]*}")
+    private val siteTag = Regex("\\[[^\\]]*\\]|\\{[^}]*\\}")
     private val openBracket = Regex("[(\\[][^)\\]]*$")
     private val hevc = Regex("(?<![a-z0-9])(?:[xh]\\.?265|hevc)(?![a-z0-9])", RegexOption.IGNORE_CASE)
     private val disc = Regex("[ ._-]*[(\\[]?(?<![a-z0-9])(?:cd|dvd|disc|disk|disco)[ ._-]*([1-9])(?![a-z0-9])[)\\]]?", RegexOption.IGNORE_CASE)

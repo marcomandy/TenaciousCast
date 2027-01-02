@@ -22,10 +22,9 @@ class LibraryRepositoryTest {
     private var time = 1_000_000L
     private var isPlaying = false
 
-    private inner class Phone(scope: TestScope, name: String = "Phone") {
+    private inner class Phone(scope: TestScope, name: String = "Phone", val store: FakeLibraryStore = FakeLibraryStore()) {
         val progressStore = FakeProgressStore()
         val progress = ProgressRepository(scope.backgroundScope, progressStore, drives, name, { time }, log)
-        val store = FakeLibraryStore()
         val library = LibraryRepository(
             scope.backgroundScope, store, drives, progress, progressStore, name, { time }, log, { isPlaying },
             StandardTestDispatcher(scope.testScheduler),
@@ -99,6 +98,24 @@ class LibraryRepositoryTest {
         settle()
         assertEquals(listOf("A 1"), second.items)
         assertTrue(second.root.scan!!.isActive)
+    }
+
+    @Test
+    fun `a first scan that the process end stopped starts again with the app`() = runTest {
+        put("A/A 01.mkv")
+        val store = FakeLibraryStore()
+        store.save(StoredRoot(key, RootKind.SERIES, LibraryIndex()))
+        val phone = Phone(this, store = store)
+        // The empty index is not the result of a scan. Thus it must not go to the drive.
+        source.onList = { delay(500) }
+        phone.library.writeIndexes("d")
+        runCurrent()
+        assertNull(source.text(indexPath))
+        advanceTimeBy(5_000)
+        assertEquals(listOf("A 1"), phone.items)
+        // A complete index causes no scan.
+        source.onList = { throw AssertionError("No automatic scan") }
+        assertEquals(listOf("A 1"), Phone(this, "Phone", store).also { settle() }.items)
     }
 
     @Test

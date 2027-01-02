@@ -9,6 +9,7 @@ import com.tenaciouscast.core.SourceHealth
 import com.tenaciouscast.smb.SmbConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -42,7 +43,7 @@ class DriveRepository(
     val drives: Flow<List<Drive>> = store.data.map { it.drives }
     val smb1WarningAccepted: Flow<Boolean> = store.data.map { it.smb1WarningAccepted }
 
-    val autoplay: Flow<Boolean> = store.data.map { it.autoplay }
+    val autoplay: Flow<Boolean> = store.data.map { it.autoplay }.distinctUntilChanged()
 
     suspend fun setAutoplay(enabled: Boolean) {
         store.updateData { it.copy(autoplay = enabled) }

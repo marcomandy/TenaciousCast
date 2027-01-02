@@ -124,7 +124,7 @@ fun ItemsScreen(kind: RootKind, view: LibraryView, onOpen: (LibraryEntry) -> Uni
                     status,
                 ) { status = it }
             }
-            if (categories.size > 1) item {
+            if (categories.isNotEmpty()) item {
                 Chips(listOf(null to stringResource(R.string.filter_all)) + categories.map { it to it }, selected) { category = it }
             }
             items(own.filter { it.scan != null }, key = { "scan ${it.key}" }) { ScanRow(it) }

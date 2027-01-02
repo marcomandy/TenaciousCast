@@ -278,4 +278,18 @@ class LibraryClassifierTest {
         assertEquals(1, onlySpecials.videos.size)
         assertTrue(show.categories.isEmpty())
     }
+
+    /** Android stops the app for a bracket with no escape. The Java program on the PC accepts it. */
+    @Test
+    fun `Android accepts the patterns`() {
+        val patterns = listOf(MediaNames, NaturalOrder).flatMap { owner ->
+            owner.javaClass.declaredFields.filter { it.type == Regex::class.java }.map {
+                it.isAccessible = true
+                (it.get(owner) as Regex).pattern
+            }
+        }
+        assertTrue(patterns.size > 10)
+        val valid = Regex("""\\[pP]\{\w+\}|\\.|\[\^?(?:\\[pP]\{\w+\}|\\.|[^\]\[\\])+\]|\{\d+(?:,\d*)?\}""")
+        assertEquals(emptyList<String>(), patterns.filter { pattern -> valid.replace(pattern, "").any { it in "[]{}" } })
+    }
 }

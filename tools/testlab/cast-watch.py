@@ -3,7 +3,7 @@
 
 It also writes one position line each --interval seconds.
 Stop conditions: --hours, or the video is not PLAYING for --grace seconds.
-Usage: cast-watch.py --host IP [--hours 2.2] [--interval 30] [--grace 90]
+Usage: cast-watch.py --host IP [--hours 2.2] [--interval 30] [--grace 90] [--queue]
 """
 import argparse
 import datetime
@@ -18,6 +18,7 @@ parser.add_argument("--host", required=True, help="IP address of the Chromecast"
 parser.add_argument("--hours", type=float, default=2.2)
 parser.add_argument("--interval", type=float, default=30)
 parser.add_argument("--grace", type=float, default=90)
+parser.add_argument("--queue", action="store_true", help="Continue after the end of a video")
 args = parser.parse_args()
 lock = threading.Lock()
 
@@ -70,7 +71,7 @@ while time.monotonic() < end:
         log(f"SAMPLE state={status.player_state} idle={status.idle_reason} pos={status.current_time}")
         if status.player_state == "PLAYING":
             last_good = time.monotonic()
-        if status.idle_reason == "FINISHED":
+        if status.idle_reason == "FINISHED" and not args.queue:
             break
     except Exception as error:  # Keep the time series. Show each failure.
         log(f"ERROR {error!r}")
