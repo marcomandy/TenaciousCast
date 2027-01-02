@@ -169,7 +169,7 @@ Use one URL format: `http://<phone-ip>:<port>/v/<token>/<videoId>.<extension>`.
 - When the Chromecast closes a connection, treat it as a normal event. This occurs at each seek.
 - Serve a maximum of two responses at the same time for each video. A third request closes the oldest response. This limits the memory.
 - Use a fixed port, for example 8899. Use fallback ports if it is busy.
-- Generate a random token for each session. Without the token, return `404`. Thus other devices on the network cannot browse the drive.
+- Generate a random token for each video. Keep the token and the port during recovery and after a process kill. Without the token, return `404`. Thus other devices on the network cannot browse the drive.
 - Record the time of the last byte served. The stall check (see "Recovery") uses it.
 - If the phone IP address changes, send an event to the controller. The controller loads the video again with the new URL.
 
@@ -209,6 +209,20 @@ Always select the lowest-cost action that makes the file compatible.
 - **Status is not proof of a picture.** In phase 0, HEVC and XviD gave a black screen, but the Cast status was `PLAYING` with no error. Thus the profile must select the action before the load. The recovery logic cannot detect this problem.
 - **Direct MKV** can work, but it is not documented. Phase 0 tests it on real devices. If it is reliable, the profile of that model enables it.
 - **HDR to SDR devices** needs color conversion. The first version shows it as not supported.
+
+### Bitrate peaks
+
+The average bitrate is not sufficient to decide. In phase 3, a 1080p video with an average of 8.6 Mbit/s stopped at its peaks (31 Mbit/s for 10 s). The data crosses the same Wi-Fi channel three times: drive to phone, phone to router, router to Chromecast.
+
+| Path, same video section | Speed |
+| --- | --- |
+| Drive to phone to Chromecast, two different places | 1.15 and 2.0 MB/s |
+| Copy on the phone to Chromecast | 2.6 MB/s |
+| PC with a cable to Chromecast | 3.4 MB/s |
+
+- The analysis calculates the maximum bitrate for 10 s and for 60 s. It compares them with the measured speed.
+- If a peak is too high, copy the video to the cache before and during playback. SMB alone is faster (5.6 MB/s in the same test), thus the copy stays ahead.
+- If the copy is not sufficient, transcode to a lower bitrate.
 
 ### Transcoding rules
 
@@ -270,7 +284,7 @@ This is the largest risk of the project. If Android suspends the network or the 
 
 - The service starts when the user taps play, while the app is visible.
 - Use one notification only. Create it with `MediaSession`: play/pause, ±10 s, next, stop. Disable the Cast SDK notification and media session, so there are not two.
-- In pause, and in the state "Interrupted", the service stays active for 30 minutes. Then it saves the position and releases all resources.
+- In pause, and in the state "Waiting", the service stays active for 30 minutes. Then it saves the position and releases all resources.
 - Samsung, Xiaomi and other manufacturers add their own limits. The app has a screen that checks the exemption and the permissions, and opens the correct settings.
 
 The app is for personal use and is installed directly. Thus it can ask for the battery exemption. Google Play limits this request.
@@ -347,14 +361,14 @@ stateDiagram-v2
   Play --> Recovering: interruption
   Loading --> Recovering: error
   Recovering --> Loading
-  Recovering --> Wait: 10 minutes with no success
+  Recovering --> Wait: 10 minutes with no success, or a failure that is not temporary
   Wait --> Recovering: user tap, or network comes back
   Play --> Switch
   Switch --> Play
   note right of Idle: a user stop goes to Idle from any state
 ```
 
-From Waiting, the app goes back to Recovering when the user taps, or automatically when Wi-Fi or the Chromecast comes back.
+From Waiting, the app goes back to Recovering when the user taps "Try again". After a temporary failure, it also does this when Wi-Fi comes back, and one time each minute. Waiting ends after 30 minutes. Thus a TV does not start again by itself some hours later.
 
 ### Failure or user decision
 
@@ -378,29 +392,49 @@ Each load has an incremental ID in `customData`. The controller discards events 
 
 A TV that goes to standby can look the same as a pause by the user. The standby value of the Chromecast is not sufficient: in phase 0, it was `True` also during normal playback. Thus the app uses only changes, and a time limit.
 
+A pause can also come from a different Android phone on the same network, because Android shows controls for each active Cast session. `tools/testlab/cast-record.py` shows the source: a pause from a Cast sender has a `requestId` that is not 0.
+
 - Each pause that the app did not send is an "external pause".
 - It becomes "TV off" if one of these events occurs in the next 2 minutes: the standby or active input state changes, or the connection to the Chromecast ends.
 - In the two cases, the intent stays "pause". The app never starts playback again by itself, also during recovery. It shows the cause, and the user continues with one tap.
 - Thus an incorrect classification changes only the message.
 
-### Connection retry
-
-In phase 0, a session ended immediately after the connection. If the connection ends before the Chromecast accepts the video, the app tries again after 1 s, then after 2 s. After three failed attempts, it shows an error.
-
-### Interrupted state (phase 2)
-
-Until phase 3, the app does not recover by itself. After a failure, the state is "Interrupted". It keeps the video, the position, the Chromecast and the cause. The user taps "Try again". Phase 3 replaces this state with "Recovering" and "Waiting".
-
 ### Recovery sequence
 
-1. Set the resume position: last valid position minus 5 s.
-2. Check, in this order: Wi-Fi, SMB drive, HTTP server, Cast session. Repair the first one that does not respond.
-3. Give the Cast SDK 15 s to resume the session. Its [automatic reconnection](https://developers.google.com/cast/docs/android_sender/integrate) covers Wi-Fi drops and app in background. In phase 0, it did not resume the session after a 30 s network stall.
-4. If this does not work, find the same Chromecast in the registry. Try its last IP address immediately. Open a new session.
-5. If our video still plays, attach to it with no reload. Otherwise, load it again from the resume position.
-6. If an error occurs, try again after 1, 2, 5, 10 and 20 s, then every 30 s, for a maximum of 10 minutes.
+The app controls the recovery. It does not change the address of the video: the port and the token stay the same. Thus the Chromecast can continue to read after an interruption, and a reload is not always necessary.
 
-If the same file position fails three times while the network and the drive are healthy, the file is the problem. The app then tries the next action by cost, for example from direct to remux. It remembers the result for that model.
+1. If the Cast SDK suspends the session, give it 15 s to resume. In phase 0, it did not resume the session after a 30 s network stall.
+2. Check, in this order: phone address, SMB drive, HTTP server. Repair the first one that does not respond.
+3. Connect with `DirectCastGateway` to the last IP address in the registry. It can join a player that is already open. The Cast SDK cannot do this without a launch.
+4. Look at the Chromecast, then act:
+
+| What is on the Chromecast | The user wanted playback | The user or the TV paused |
+| --- | --- | --- |
+| Our video, with the current load ID | Attach with no reload | Attach. Do not start playback. |
+| Nothing, or the idle screen | Load the video again | Go to Waiting. Do not open the player. |
+| A different app, or a video of a different sender | Stop. Do not take control back. | Stop |
+
+- **Position:** a reload starts 5 s before the last valid position.
+- **Reload is always necessary** after an error of the player, a stall, or a new phone address.
+- **Delays:** try again after 1, 2 and 5 s, then every 10 s, for a maximum of 10 minutes. Then go to Waiting. A longer delay does not permit recovery in 30 s.
+- **First start:** the same sequence applies to a failure before playback starts. In this case, the app can replace a different app on the TV.
+- **Permanent errors:** a missing file or a refused password goes to Waiting immediately, with no automatic attempt.
+- **Same position:** if the player fails three times at the same position while the drive responds, the file is the problem. Go to Waiting with no automatic attempt. Phase 5 adds the next action by cost, for example from direct to remux, and remembers the result for that model.
+- **End during an interruption:** if the video must be complete by now and the player has no video, it ended. Do not load it again.
+
+### Stall
+
+The position must advance. If it does not change for 20 s during playback, the app acts:
+
+- **No reply from the Chromecast:** the connection is lost. Connect again and attach.
+- **The Chromecast buffers, and the HTTP server sent data in the last 10 s:** the network is slow. Wait for a maximum of 60 s. A reload discards the buffer and makes the problem worse.
+- **All other cases:** load the video again.
+
+### Process kill
+
+- During playback, the app saves the intent, the load ID, the pause cause, the port and the token. It saves the position every 10 s. The token is encrypted in the same way as the drive passwords.
+- After a kill, Android starts the service again (`START_STICKY`). The service restores this data and starts the recovery sequence. If the data is older than 30 minutes, it deletes the data and stops.
+- A user stop, or the end of the video, deletes the data.
 
 ### Chromecast switch
 
