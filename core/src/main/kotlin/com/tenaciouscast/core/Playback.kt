@@ -33,6 +33,9 @@ sealed interface Problem {
 
     /** Android stopped the process. */
     data object ProcessKilled : Problem
+
+    /** The next video was ready too late for an automatic start. */
+    data object ReadyLate : Problem
 }
 
 /** The user intent. After a failure, the app goes back to it. */
@@ -47,6 +50,7 @@ data class SavedPlayback(
     val queue: List<VideoRef> = emptyList(),
     val autoplay: Boolean = true,
     val isLoaded: Boolean = true,
+    val isAutomatic: Boolean = false,
 )
 
 /** [needsReload] means that the player on the TV cannot continue. If not, the app attaches to it. */
@@ -79,6 +83,16 @@ data class PlaybackState(
     val hasPosition: Boolean = false,
     val recordedAtMs: Long? = null,
     val media: PreparedMedia? = null,
+    /** The conversion before the load. Null if there is no conversion. */
+    val preparation: MediaProgress? = null,
+    /** The video started because the previous one ended, not because the user selected it. */
+    val isAutomatic: Boolean = false,
+    val preparedSinceMs: Long = 0,
+    /** The player refused the actions below this one. */
+    val minimum: MediaAction = MediaAction.DIRECT,
+    /** The app asked for the preparation of this video. */
+    val askedNext: VideoRef? = null,
+    val nextPreparation: NextPreparation? = null,
     val requestId: Int = 0,
     val connectionId: Int = 0,
     val loadId: Int = 0,
@@ -155,6 +169,8 @@ sealed interface PlaybackEvent {
 
     /** [positionMs] is the saved position, if the command asked for it. */
     data class Prepared(val requestId: Int, val media: PreparedMedia, val positionMs: Long? = null) : PlaybackEvent
+    data class PreparationProgress(val requestId: Int, val progress: MediaProgress) : PlaybackEvent
+    data class NextStatus(val video: VideoRef, val status: NextPreparation) : PlaybackEvent
     data class PreparationFailed(val requestId: Int, val error: SourceException) : PlaybackEvent
     data class Cast(val event: CastEvent) : PlaybackEvent
 
@@ -163,7 +179,10 @@ sealed interface PlaybackEvent {
 }
 
 sealed interface PlaybackCommand {
-    data class Prepare(val requestId: Int, val video: VideoRef, val needsPosition: Boolean) : PlaybackCommand
+    data class Prepare(val requestId: Int, val request: MediaRequest, val needsPosition: Boolean) : PlaybackCommand
+
+    /** Null stops the preparation of the next video. */
+    data class PrepareNext(val request: MediaRequest?) : PlaybackCommand
     data object Release : PlaybackCommand
 
     /** Saves the position in the history. */

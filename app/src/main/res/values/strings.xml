@@ -139,4 +139,12 @@
     <string name="autoplay">Play the next video automatically</string>
     <string name="next_video">Next: %1$s</string>
     <string name="position_of_duration">%1$s of %2$s</string>
+    <string name="status_converting">Converting the video: %1$d%%.</string>
+    <string name="status_copying">Preparing the video: %1$d%%.</string>
+    <string name="time_left">About %1$d min left.</string>
+    <string name="next_ready">The next video is ready.</string>
+    <string name="next_waiting">The preparation waits: the current video, the battery or the temperature has priority.</string>
+    <string name="problem_ready_late">The next video is ready. Tap Play to start it.</string>
+    <string name="dolby">Dolby</string>
+    <string name="dolby_help">Set Dolby on only if your TV plays AC-3 sound. If you hear no sound, set it off.</string>
 </resources>

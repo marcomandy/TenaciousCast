@@ -63,11 +63,37 @@ make_library() {
   copy "Movies/Grey Harbour (1994).mp4" "Movies/Documentaries/Salt and Wind [2010].mp4"
 }
 
+# A folder with mixed formats, for the phase 5 tests. Each video is 40 s long.
+make_mixed() {
+  local root="$OUT/mixed"
+  mkdir -p "$root"
+  mixed() { # name, size, rate, options
+    local name="$1" size="$2" rate="$3" text="${1%%.*}"
+    shift 3
+    [ -f "$root/$name" ] && return
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=$size:rate=$rate" \
+      -f lavfi -i "sine=frequency=440:sample_rate=48000,volume=0.001" \
+      -vf "drawbox=y=ih/3:w=iw:h=ih/3:color=black:t=fill,drawtext=font=monospace:text='$text %{pts\:hms}':fontsize=h/10:fontcolor=white:x=(w-tw)/2:y=(h-th)/2" \
+      -t 40 "$@" "$root/part.${name##*.}"
+    mv "$root/part.${name##*.}" "$root/$name"
+  }
+  local x264=(-c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 4M)
+  mixed "01 h264 aac.mp4" 1280x720 25 "${x264[@]}" -c:a aac -ac 2
+  mixed "02 h264 aac.mkv" 1920x1080 24 "${x264[@]}" -c:a aac -ac 2
+  mixed "03 h264 ac3.mkv" 1280x720 25 "${x264[@]}" -c:a ac3 -ac 6
+  mixed "04 hevc10 dts.mkv" 1920x1080 24 -c:v libx265 -preset ultrafast -x265-params log-level=error -pix_fmt yuv420p10le -b:v 3M -strict -2 -c:a dca -ac 2
+  mixed "05 xvid mp3.avi" 720x400 25 -c:v mpeg4 -vtag XVID -pix_fmt yuv420p -b:v 1500k -c:a libmp3lame -ac 2
+  mixed "06 h264 aac.mov" 1280x720 30 "${x264[@]}" -c:a aac -ac 2
+  mixed "07 mpeg2.ts" 720x576 25 -c:v mpeg2video -pix_fmt yuv420p -flags +ilme+ildct -b:v 4M -c:a mp2 -ac 2
+  mixed "08 wmv.wmv" 640x480 25 -c:v wmv2 -pix_fmt yuv420p -b:v 1500k -c:a wmav2 -ac 2
+}
+
 case "${1:-all}" in
   short) make_mp4 short.mp4 600 8M +faststart; make_mp4 moov-at-end.mp4 120 8M 0 ;;
   long) make_mp4 long.mp4 7500 5M +faststart ;;
   formats) make_formats ;;
   library) make_library ;;
-  all) "$0" short; "$0" formats; "$0" long; "$0" library ;;
-  *) echo "Usage: $0 short|formats|long|library|all" >&2; exit 2 ;;
+  mixed) make_mixed ;;
+  all) "$0" short; "$0" formats; "$0" long; "$0" library; "$0" mixed ;;
+  *) echo "Usage: $0 short|formats|long|library|mixed|all" >&2; exit 2 ;;
 esac

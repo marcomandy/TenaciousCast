@@ -55,7 +55,8 @@ class PlaybackController(
         onState(step.state)
         val new = step.state
         // A status that changes only the position, and an old timer, are not useful in the log.
-        val isRoutine = event is PlaybackEvent.Cast || event is PlaybackEvent.TimerEnded
+        val isRoutine = event is PlaybackEvent.Cast || event is PlaybackEvent.TimerEnded ||
+            event is PlaybackEvent.PreparationProgress || event is PlaybackEvent.NextStatus
         if (!isRoutine || step.commands.isNotEmpty() || old.summary() != new.summary()) {
             log.info("${old.phase} -> ${new.phase} pause=${new.pause} player=${new.player} event=$event")
         }
@@ -65,11 +66,17 @@ class PlaybackController(
         step.commands.forEach(::execute)
     }
 
-    private fun PlaybackState.summary() = listOf(phase, pause, player, problem, tv)
+    private fun PlaybackState.summary() = listOf(phase, pause, player, problem, tv, preparation.step(), nextPreparation?.progress.step(), nextPreparation?.error)
+
+    /** One line in the log for each 10%. */
+    private fun MediaProgress?.step() = this?.let { Triple(it.action, it.isWaiting, ((it.fraction ?: 0.0) * 10).toInt()) }
 
     private fun execute(command: PlaybackCommand) {
         when (command) {
             is PlaybackCommand.Prepare -> replaceMedia { prepare(command) }
+            is PlaybackCommand.PrepareNext -> preparer.prepareNext(command.request) { status ->
+                command.request?.let { send(PlaybackEvent.NextStatus(it.video, status)) }
+            }
             PlaybackCommand.Release -> replaceMedia { preparer.release() }
             is PlaybackCommand.Record ->
                 history.record(command.video, command.positionMs, command.durationMs, command.isFinished, command.sizeBytes)
@@ -101,8 +108,8 @@ class PlaybackController(
 
     private suspend fun prepare(command: PlaybackCommand.Prepare) {
         val event = try {
-            val media = preparer.prepare(command.video)
-            PlaybackEvent.Prepared(command.requestId, media, if (command.needsPosition) history.resumeMs(command.video) else null)
+            val media = preparer.prepare(command.request) { send(PlaybackEvent.PreparationProgress(command.requestId, it)) }
+            PlaybackEvent.Prepared(command.requestId, media, if (command.needsPosition) history.resumeMs(command.request.video) else null)
         } catch (e: SourceException) {
             PlaybackEvent.PreparationFailed(command.requestId, e)
         }

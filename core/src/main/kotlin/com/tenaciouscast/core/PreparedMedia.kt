@@ -23,11 +23,13 @@ data class PreparedMedia(
     val textTracks: List<TextTrack> = emptyList(),
     /** The size of the source video. */
     val sizeBytes: Long = 0,
+    /** How the app made this video from the source file. */
+    val action: MediaAction = MediaAction.DIRECT,
 ) {
     val host: String? get() = URI(url).host
 
     /** The URL contains the token. Thus a log must not show it. */
-    override fun toString() = "PreparedMedia($contentType, textTracks=${textTracks.size})"
+    override fun toString() = "PreparedMedia($action, $contentType, textTracks=${textTracks.size})"
 }
 
 /** The saved positions. The functions have no errors: playback does not depend on them. */
@@ -45,8 +47,12 @@ interface MediaPreparer {
     /**
      * Replaces the previous video. Throws only [SourceException].
      * For the same video, this checks the source and keeps the URL if possible.
+     * A conversion can take a long time. Then [onProgress] gets its progress.
      */
-    suspend fun prepare(video: VideoRef): PreparedMedia
+    suspend fun prepare(request: MediaRequest, onProgress: (MediaProgress) -> Unit): PreparedMedia
+
+    /** Prepares the next video during playback. Replaces the previous request. Null stops it. Returns immediately. */
+    fun prepareNext(request: MediaRequest?, onStatus: (NextPreparation) -> Unit) = Unit
 
     /** Closes the video and its connections. */
     suspend fun release()

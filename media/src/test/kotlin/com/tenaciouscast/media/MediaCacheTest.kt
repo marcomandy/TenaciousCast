@@ -55,6 +55,11 @@ class MediaCacheTest {
     }
 
     @Test
+    fun `the first conversion finds the free space without the folder`() {
+        MediaCache(folder.root.resolve("new"), ListLog(), reserveBytes = 0).makeSpace(1, emptySet())
+    }
+
+    @Test
     fun `an incomplete file is never visible`() {
         cache.part("a").writeBytes(ByteArray(5))
         assertNull(cache.find("a"))

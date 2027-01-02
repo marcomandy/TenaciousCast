@@ -14,7 +14,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -43,6 +46,7 @@ fun DevicePickerScreen(registry: CastDevices, scanNetwork: Boolean, onBack: () -
     val devices by registry.devices.collectAsStateWithLifecycle()
     val isSearching by registry.isSearching.collectAsStateWithLifecycle()
     var isAdding by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(registry) {
         registry.search(scanNetwork)
@@ -69,14 +73,21 @@ fun DevicePickerScreen(registry: CastDevices, scanNetwork: Boolean, onBack: () -
                     Modifier.padding(16.dp),
                 )
             }
-            LazyColumn { items(known, key = { it.target.castId }) { Device(it) { onSelect(it.target) } } }
+            LazyColumn {
+                items(known, key = { it.target.castId }) { device ->
+                    Device(device, { isOn -> scope.launch { registry.setDolby(device.target.castId, isOn) } }) { onSelect(device.target) }
+                }
+                if (known.isNotEmpty()) item {
+                    Text(stringResource(R.string.dolby_help), Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
     if (isAdding) AddDialog(registry) { isAdding = false }
 }
 
 @Composable
-private fun Device(device: PickerDevice, onClick: () -> Unit) {
+private fun Device(device: PickerDevice, onDolby: (Boolean) -> Unit, onClick: () -> Unit) {
     val status = when (device.status) {
         DeviceStatus.READY -> R.string.status_ready
         DeviceStatus.SEARCHING -> R.string.status_searching
@@ -86,6 +97,12 @@ private fun Device(device: PickerDevice, onClick: () -> Unit) {
         headlineContent = { Text(device.target.name) },
         supportingContent = { Text(listOf(device.model, stringResource(status)).filter { it.isNotEmpty() }.joinToString(" · ")) },
         leadingContent = { Icon(painterResource(R.drawable.cast), null) },
+        trailingContent = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.dolby), style = MaterialTheme.typography.labelSmall)
+                Switch(device.isDolbyOn, onDolby)
+            }
+        },
         // A device that is not reachable can be on again. Thus the user can always try it.
         modifier = Modifier.clickable(onClick = onClick),
     )

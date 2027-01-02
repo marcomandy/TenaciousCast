@@ -230,9 +230,12 @@ The average bitrate is not sufficient to decide. In phase 3, a 1080p video with 
 | Copy on the phone to Chromecast | 2.6 MB/s |
 | PC with a cable to Chromecast | 3.4 MB/s |
 
-- The analysis calculates the maximum bitrate for 10 s and for 60 s. It compares them with the measured speed.
-- If a peak is too high, copy the video to the cache before and during playback. SMB alone is faster (5.6 MB/s in the same test), thus the copy stays ahead.
-- If the copy is not sufficient, transcode to a lower bitrate.
+- **Condition:** a direct video with an average above 8 Mbit/s. The peaks are not in the file header. A search for them would read the full file before playback.
+- **Copy during playback:** playback starts immediately, and the app copies the video to the cache. SMB alone is faster (5.6 MB/s in the same test), thus the copy stays ahead. The Chromecast reads only from the copy. Thus each byte is read from the drive one time.
+- **Seek:** the copy continues from the new position. Then it fills the gaps.
+- **Complete copy:** it stays in the cache. The next playback does not need the drive. An incomplete copy is deleted when playback ends.
+- **No space on the phone:** the video plays without a copy.
+- If the copy is not sufficient, the user can only see the recovery. A transcode to a lower bitrate is not in phase 5.
 
 ### Transcoding rules
 
@@ -266,9 +269,12 @@ For audio only, use `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use the fi
 
 ### Prepare the next episode
 
-When an episode starts, the app analyzes the next episode. If necessary, it transcodes it in the background. This is not live transcoding, because the current file is already ready.
+When an episode plays, the app analyzes the next episode. If necessary, it transcodes it in the background. This is not live transcoding, because the current file is already ready.
 
-The background transcode reads from the drive at a limited speed. It pauses if the buffer of the current video goes below 50%. A full transcode starts only when the phone is charging and its temperature is normal.
+- **The current video has priority.** The work starts 10 s after the start of playback. The background transcode uses fewer connections to the drive. It pauses if the buffer of the current video goes below 50%.
+- **Battery and temperature:** a full transcode runs only if the phone is charging, or if the battery is above 30%. It pauses above 42 °C, or if Android reports a severe temperature. A remux and an audio conversion have no such limit, because they use little power.
+- **End of the current video:** the transcode becomes urgent. It does not wait for the buffer, the battery or the temperature, and it does not start again from zero.
+- **Errors:** after a temporary error, the app tries again each minute. The Control screen shows the error. When the current video ends, the app always tries again.
 
 ## Subtitles
 
@@ -440,7 +446,8 @@ The app controls the recovery. It does not change the address of the video: the 
 - **Delays:** try again after 1, 2 and 5 s, then every 10 s, for a maximum of 10 minutes. Then go to Waiting. A longer delay does not permit recovery in 30 s.
 - **First start:** the same sequence applies to a failure before playback starts. In this case, the app can replace a different app on the TV.
 - **Permanent errors:** a missing file or a refused password goes to Waiting immediately, with no automatic attempt.
-- **Same position:** if the player reports three errors at the same position while the drive responds, the file is the problem. A stall during buffering does not count, because a slow network looks the same. Go to Waiting with no automatic attempt. Phase 5 adds the next action by cost, for example from direct to remux, and remembers the result for that model.
+- **Same position:** if the player reports three errors at the same position while the drive responds, the file is the problem. A stall during buffering does not count, because a slow network looks the same. The app uses the next action by cost, for example remux after direct. It remembers the result for this file and this device profile. After a full transcode there is no next action: go to Waiting with no automatic attempt.
+- **Transcode:** the time limit of the recovery starts after the transcode. If the Chromecast closes the idle player during the transcode, this is not a user stop. The app opens the player again when the video is ready, but it never replaces a different app on the TV.
 - **End during an interruption:** if the video must be complete by now and the player has no video, it ended. Do not load it again.
 
 ### Stall
@@ -513,7 +520,8 @@ The queue is in the app, not on the Chromecast. The device gets one video at a t
 - **Next:** the user can start the next video at any time. The app saves the position of the current video.
 - **Process kill:** the queue is part of the saved playback state.
 - **Transition:** at the end of an episode, the next one starts on the same connection. It starts from its saved position, or from the beginning if it is watched.
-- **Not ready yet:** the notification shows the transcode progress. Playback starts when the transcode ends.
+- **Not ready yet:** the notification and the Control screen show the transcode progress and the time left. Playback starts when the transcode ends.
+- **Ready too late:** if the next video is ready more than 30 minutes after the end of the previous one, the app does not start it. It goes to Waiting and shows a message. The user taps Play. A video that the user selected always starts.
 - **Error:** after a failed recovery, the queue stops and shows a message. It never skips episodes silently.
 - **End of season:** in a series, go to the next season. Skip season 0. After the last episode, or outside the library, stop.
 
@@ -656,8 +664,8 @@ Daily use goes through Home, Series, Movies and Control. Folders is for content 
 | Movies | Filters: In progress, Watched, Not started, All. Collections as expandable groups. |
 | Folders | Free browsing of the drives, also outside the roots. Adds a folder to the library. "Correct" menu. |
 | Drives | Saved drives. Search the network for drives. Add, change or remove a drive, with a connection test. Permission for writes. Movie and series roots. |
-| Control | Title, position, play/pause, ±10 s, next video and its title, autoplay, Chromecast picker, recovery status in plain words |
-| Settings | Audio and subtitle language, cache size, Dolby audio for each device |
+| Control | Title, position, play/pause, ±10 s, next video with the status of its preparation, autoplay, Chromecast picker with a Dolby switch, recovery status and transcode progress in plain words |
+| Settings | Audio and subtitle language, cache size |
 | Diagnostics | Permissions and battery optimization, drive speed, Chromecast discovery, uncertain matches, logs |
 
 During recovery, the Control screen tells what occurs, for example "Living room Chromecast does not respond. Next try in 10 s." It does not show dialogs that the user must close.

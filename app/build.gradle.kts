@@ -14,8 +14,10 @@ android {
         applicationId = "com.tenaciouscast.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4-phase4"
+        versionCode = 6
+        versionName = "0.5-phase5"
+        // FFmpeg is very large. All phones of the last years have this processor type.
+        ndk.abiFilters += "arm64-v8a"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -41,6 +43,7 @@ dependencies {
     implementation(project(":smb"))
     implementation(project(":server"))
     implementation(project(":cast"))
+    implementation(project(":media"))
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
     implementation(libs.datastore)

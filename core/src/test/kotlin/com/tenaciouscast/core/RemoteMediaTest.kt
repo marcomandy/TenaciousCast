@@ -43,6 +43,25 @@ class RemoteMediaTest {
     }
 
     @Test
+    fun showsTheLevelOfTheBuffer() = runTest {
+        val media = media()
+        assertEquals(1.0, media.bufferLevel, 0.0)
+        val isOpen = CompletableDeferred<Unit>()
+        val stream = launch { media.stream(0, size - 1L) { isOpen.await() } }
+        testScheduler.advanceUntilIdle()
+        // The client does not read. Thus the buffer is full.
+        assertTrue("level ${media.bufferLevel}", media.bufferLevel >= 0.9)
+        source.readDelay(1000.milliseconds)
+        isOpen.complete(Unit)
+        testScheduler.advanceTimeBy(500)
+        // The client reads faster than the drive.
+        assertTrue("level ${media.bufferLevel}", media.bufferLevel < 0.5)
+        stream.cancelAndJoin()
+        assertEquals(1.0, media.bufferLevel, 0.0)
+        media.close()
+    }
+
+    @Test
     fun readsInParallel() = runTest {
         val media = media()
         source.readDelay(100.milliseconds)

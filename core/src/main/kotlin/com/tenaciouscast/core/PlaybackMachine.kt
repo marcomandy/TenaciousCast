@@ -27,6 +27,7 @@ object PlaybackMachine {
     const val MAXIMUM_FAILURES = 3
     const val RECORD_MS = 30_000L
     const val EARLY_END_MS = 30_000L
+    const val LATE_MS = 30 * 60_000L
 
     fun step(state: PlaybackState, event: Event, nowMs: Long): Step = Change(state, nowMs).run {
         handle(event)
@@ -44,7 +45,7 @@ object PlaybackMachine {
                 }
                 Event.Next -> if (next.phase != Phase.IDLE && next.queue.isNotEmpty()) {
                     record()
-                    advance()
+                    advance(isAutomatic = false)
                 }
                 is Event.Autoplay -> next = next.copy(autoplay = event.enabled)
                 Event.Play -> play()
@@ -56,6 +57,8 @@ object PlaybackMachine {
                 is Event.Restore -> if (next.phase == Phase.IDLE) restore(event.saved)
                 is Event.Network -> network(event.host)
                 is Event.Prepared -> if (isCurrent(event.requestId)) prepared(event.media, event.positionMs)
+                is Event.PreparationProgress -> if (isCurrent(event.requestId)) preparing(event.progress)
+                is Event.NextStatus -> if (next.askedNext?.isSameFile(event.video) == true) next = next.copy(nextPreparation = event.status)
                 is Event.PreparationFailed -> if (isCurrent(event.requestId)) sourceFailed(event.error)
                 is Event.Cast -> if (event.event.connectionId == next.connectionId) cast(event.event)
                 is Event.TimerEnded -> if (next.timers[event.timer] == event.serial) timer(event.timer, event.dataIdleMs)
@@ -85,13 +88,13 @@ object PlaybackMachine {
         }
 
         /** Starts the next video of the queue on the same connection. */
-        private fun advance() {
+        private fun advance(isAutomatic: Boolean) {
             val intent = next.intent ?: return
             next = PlaybackState(
                 requestId = next.requestId, loadId = next.loadId, connectionId = next.connectionId,
                 connected = next.connected, tv = next.tv, timerSerial = next.timerSerial, host = next.host,
                 hadPlayer = next.hadPlayer, autoplay = next.autoplay, queue = next.queue.drop(1),
-                needsPosition = true, heardAtMs = now,
+                needsPosition = true, heardAtMs = now, isAutomatic = isAutomatic, preparedSinceMs = now,
                 intent = intent.copy(video = next.queue.first(), positionMs = 0, play = true),
             )
             prepare()
@@ -99,7 +102,7 @@ object PlaybackMachine {
 
         private fun finished() {
             record(isFinished = true)
-            if (next.autoplay && next.queue.isNotEmpty()) advance() else end(EndCause.FINISHED, stopReceiver = true)
+            if (next.autoplay && next.queue.isNotEmpty()) advance(isAutomatic = true) else end(EndCause.FINISHED, stopReceiver = true)
         }
 
         /** A very short playback does not replace the saved position. */
@@ -118,7 +121,7 @@ object PlaybackMachine {
                 timerSerial = next.timerSerial, host = next.host, intent = saved.intent, pause = saved.pause,
                 durationMs = saved.durationMs, hadPlayer = true, hasProgress = true,
                 queue = saved.queue, autoplay = saved.autoplay, isLoaded = saved.isLoaded, needsPosition = !saved.isLoaded,
-                hasPosition = saved.isLoaded,
+                hasPosition = saved.isLoaded, isAutomatic = saved.isAutomatic && !saved.isLoaded, preparedSinceMs = now,
                 lostAtMs = now.takeIf { saved.intent.play }, problem = Problem.ProcessKilled,
                 recovery = Recovery(now),
             )
@@ -139,6 +142,8 @@ object PlaybackMachine {
             next = next.copy(
                 recovery = Recovery(now, needsReload = old?.needsReload == true),
                 failures = if (next.phase == Phase.WAITING) 0 else next.failures,
+                // The user started the video that was ready too late.
+                isAutomatic = next.isAutomatic && next.problem != Problem.ReadyLate,
             )
             stopTimer(Timer.RETRY)
             if (next.intent?.play == true) stopTimer(Timer.RELEASE)
@@ -177,14 +182,27 @@ object PlaybackMachine {
 
         private fun prepare() {
             val intent = next.intent ?: return
-            next = next.copy(phase = Phase.PREPARING, requestId = next.requestId + 1)
-            commands += Command.Prepare(next.requestId, intent.video, next.needsPosition)
+            next = next.copy(phase = Phase.PREPARING, requestId = next.requestId + 1, preparation = null)
+            commands += Command.Prepare(next.requestId, MediaRequest(intent.video, intent.target, next.minimum), next.needsPosition)
+        }
+
+        /** A conversion is not a failure. Thus the time limit of the recovery starts after it. */
+        private fun preparing(progress: MediaProgress) {
+            next = next.copy(preparation = progress, recovery = next.recovery?.copy(startedAtMs = now))
         }
 
         private fun prepared(media: PreparedMedia, positionMs: Long?) {
             if (next.needsPosition && positionMs != null) setIntent(positionMs = positionMs)
-            next = next.copy(media = media, needsPosition = next.needsPosition && positionMs == null)
-            if (next.connected) load() else connect()
+            next = next.copy(media = media, needsPosition = next.needsPosition && positionMs == null, preparation = null)
+            when {
+                // The TV must not start by itself after a long time.
+                next.isAutomatic && !next.isLoaded && now - next.preparedSinceMs > LATE_MS -> {
+                    disconnect()
+                    wait(Problem.ReadyLate, isAutomatic = false)
+                }
+                next.connected -> load()
+                else -> connect()
+            }
         }
 
         private fun connect() {
@@ -318,6 +336,8 @@ object PlaybackMachine {
 
         private fun disconnected(event: CastEvent.Disconnected) {
             next = next.copy(connected = false)
+            // The Chromecast closes an idle player after some minutes. A conversion can take longer.
+            if (next.phase == Phase.PREPARING && next.preparation != null) return
             // Without a recovery, this is the time between two videos.
             val isJoin = next.hadPlayer && (next.recovery != null || !next.isLoaded)
             when {
@@ -384,6 +404,16 @@ object PlaybackMachine {
             if (positionMs > next.failedPositionMs + SAME_POSITION_MS) next = next.copy(failures = 0)
             recovered()
             watch()
+            askNext()
+        }
+
+        /** The next video gets its preparation only after the current video plays. */
+        private fun askNext() {
+            val intent = next.intent ?: return
+            val wanted = next.queue.firstOrNull().takeIf { next.autoplay }
+            if (wanted == next.askedNext) return
+            next = next.copy(askedNext = wanted, nextPreparation = null)
+            commands += Command.PrepareNext(wanted?.let { MediaRequest(it, intent.target) })
         }
 
         private fun recovered() {
@@ -489,7 +519,11 @@ object PlaybackMachine {
                 failures = if (isSame) next.failures + 1 else 1,
                 failedPositionMs = if (isSame) next.failedPositionMs else position,
             )
-            fail(problem, needsReload = true, keepConnection, isPermanent = next.failures >= MAXIMUM_FAILURES)
+            val isFileProblem = next.failures >= MAXIMUM_FAILURES
+            val higher = next.media?.action?.next.takeIf { isFileProblem }
+            // The next action by cost can make the file compatible.
+            if (higher != null) next = next.copy(minimum = higher, failures = 0)
+            fail(problem, needsReload = true, keepConnection, isPermanent = isFileProblem && higher == null)
         }
 
         /** Keeps the video available, because the Chromecast can still play it. */

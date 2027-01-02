@@ -43,10 +43,11 @@ data class SavedSession(
     val queue: List<SavedVideo> = emptyList(),
     val autoplay: Boolean = true,
     val isLoaded: Boolean = true,
+    val isAutomatic: Boolean = false,
 ) {
     fun playback() = SavedPlayback(
         PlaybackIntent(VideoRef(driveId, path, label), CastTarget(castId, deviceName), positionMs, play), loadId, pause, durationMs,
-        queue.map { VideoRef(driveId, it.path, it.label) }, autoplay, isLoaded,
+        queue.map { VideoRef(driveId, it.path, it.label) }, autoplay, isLoaded, isAutomatic,
     )
 }
 

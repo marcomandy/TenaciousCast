@@ -21,11 +21,16 @@ class PlaybackControllerTest {
         var released = 0
         override var dataIdleMs: Long? = null
 
-        override suspend fun prepare(video: VideoRef): PreparedMedia {
+        /** With FULL, there is no next action after a failure. */
+        var action = MediaAction.FULL
+        val requests = mutableListOf<MediaRequest>()
+
+        override suspend fun prepare(request: MediaRequest, onProgress: (MediaProgress) -> Unit): PreparedMedia {
+            requests += request
             prepared++
             gate?.await()
             error?.let { throw it }
-            return PreparedMedia("http://host/v/secret-token/0.mp4", "video/mp4", video.title)
+            return PreparedMedia("http://host/v/secret-token/0.mp4", "video/mp4", request.video.title, action = maxOf(action, request.minimum))
         }
 
         override suspend fun release() {
@@ -66,6 +71,25 @@ class PlaybackControllerTest {
         playing(controller, positionMs)
         gateway.media(PlayerState.PLAYING, positionMs + 1_000)
         runCurrent()
+    }
+
+    @Test
+    fun `a file that the player refuses gets the next action by cost`() = test { c ->
+        preparer.action = MediaAction.DIRECT
+        moving(c, 100_000)
+        repeat(3) {
+            emit { media(PlayerState.IDLE, 0, IdleReason.ERROR) }
+            advanceTimeBy(11_000)
+        }
+        assertEquals(MediaAction.REMUX, preparer.requests.last().minimum)
+        assertEquals(Phase.LOADING, c.now.phase)
+        emit { media(PlayerState.PLAYING, 96_000) }
+        emit { media(PlayerState.PLAYING, 97_000) }
+        assertNull(c.now.problem)
+        // A later recovery keeps the action.
+        emit { lost() }
+        advanceTimeBy(1_100)
+        assertEquals(MediaAction.REMUX, preparer.requests.last().minimum)
     }
 
     private val PlaybackController.now get() = state.value

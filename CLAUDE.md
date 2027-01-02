@@ -61,7 +61,7 @@ The test lab lets you run device tests yourself. See "Test lab" in `docs/DESIGN.
 Build and test on the PC. Set `JAVA_HOME` to a JDK 17 or later. Set `sdk.dir` in `local.properties`.
 
 - Build: `./gradlew :app:assembleDebug :testlab:assembleDebug`
-- All tests: start the test share. Then run `SMB_TEST_HOST=127.0.0.1 ./gradlew :core:test :smb:test :server:test :cast:testDebugUnitTest :app:testDebugUnitTest`
+- All tests: start the test share. Then run `SMB_TEST_HOST=127.0.0.1 ./gradlew :core:test :smb:test :server:test :cast:testDebugUnitTest :media:testDebugUnitTest :app:testDebugUnitTest`. The `:media` tests use the `ffmpeg` program of the PC.
 - Without `SMB_TEST_HOST`, Gradle skips the SMB tests. A skipped test is not a passed test.
 
 Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromecast==14.1.1` in a Python environment there.
@@ -69,7 +69,7 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 - Test shares: `tools/testlab/samba.sh start|stop|restart|status`. `videos` is for guests and read-only. `private` and `library` permit writes (user `tester`, password `test-password`).
 - The `:smb` tests delete all files in the lab folder `private`.
 - Toxiproxy: put the official program at `~/.cache/tenaciouscast-lab/toxiproxy-server`. The `:smb` tests start it.
-- Test videos: `tools/testlab/make-videos.sh short|formats|long|library|all`
+- Test videos: `tools/testlab/make-videos.sh short|formats|long|library|mixed|all`. `mixed` is a folder with 8 different formats.
 - Install: `adb -s <phone> install -r -g app/build/outputs/apk/debug/app-debug.apk` (and `testlab`)
 - Control the app: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.lab.AdbActivity --es action <action> <extras>'`. `AdbActivity` is only in debug builds. It has no screen. Each result goes to the app log.
 
@@ -85,6 +85,8 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 | `add` | `--es host <chromecast>` | Adds a Chromecast by its IP address |
 | `simulate` | `--es gateway AUTO`, `CAST_SDK` or `DIRECT`. `--es off CAST_SDK,MDNS,DIRECT_QUERY,NETWORK_SCAN` | Selects the gateway and disables discovery channels, until the process ends |
 | `connections` | `--ei count 2` | Number of SMB connections for the next video |
+| `profile` | `--es name ULTRA` | Uses the profile of a different Chromecast model, until the process ends. Without `name`, uses the real model. |
+| `dolby` | `--es castId <id>`, `--ez enabled true` | Same as the Dolby switch in the picker |
 | `next`, `autoplay` | `--ez enabled true` for `autoplay` | Next video of the queue, automatic next video |
 | `writes` | `--es share`, `--ez permitted true` | Permits writes on the drive |
 | `root` | `--es share`, `--es path`, `--es kind SERIES` or `MOVIES` | Adds a library root. Without `kind`, removes it. |
@@ -92,7 +94,7 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 | `mark`, `undo` | `--es share`, `--es path`, `--ez watched true` | Marks a video or all videos below a folder |
 | `correct` | `--es share`, `--es path`, `--es kind SEASON`, `--ei season 2` | Corrects a folder |
 | `progress` | `--es share`, `--es path` | Saved position and resume position |
-| `speed`, `verify` | `--es share`, `--es path` | SMB speed. SHA-256 of the full file through the HTTP server. |
+| `speed`, `verify` | `--es share`, `--es path` | SMB speed. SHA-256 of the full file through the HTTP server. Use a file that plays directly: a conversion changes the bytes. |
 
 - The app must be open one time before `play`, because the Cast SDK scan starts with the app.
 - Clear the Chromecast registry: stop the app, then `adb -s <phone> shell "run-as com.tenaciouscast.app sh -c 'rm databases/cast.db*'"`

@@ -54,6 +54,8 @@ class MediaCache(
 
     /** Deletes the oldest files. Never deletes the files in [used]: the current video and the next one. */
     fun makeSpace(bytes: Long, used: Set<String>) {
+        // The free space of a missing folder is 0.
+        folder.mkdirs()
         val complete = files().filter { it.extension == "mp4" }
         var total = complete.sumOf { it.length() }
         for (file in complete.filter { it.nameWithoutExtension !in used }.sortedBy { it.lastModified() }) {

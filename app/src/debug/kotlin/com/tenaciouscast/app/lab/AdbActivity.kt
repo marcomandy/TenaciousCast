@@ -7,14 +7,15 @@ import com.tenaciouscast.app.AppLog
 import com.tenaciouscast.app.drives.Credentials
 import com.tenaciouscast.app.drives.Drive
 import com.tenaciouscast.app.drives.DriveInput
-import com.tenaciouscast.app.drives.localAddresses
 import com.tenaciouscast.app.library.LibraryView
-import com.tenaciouscast.app.playback.StreamPreparer
 import com.tenaciouscast.cast.DiscoveryChannel
 import com.tenaciouscast.cast.GatewayChoice
+import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.DeviceProfile
 import com.tenaciouscast.core.FolderKind
 import com.tenaciouscast.core.LibraryItem
 import com.tenaciouscast.core.LibraryRoot
+import com.tenaciouscast.core.MediaRequest
 import com.tenaciouscast.core.MovieCollection
 import com.tenaciouscast.core.PlaybackEvent
 import com.tenaciouscast.core.RemoteMedia
@@ -75,6 +76,9 @@ class AdbActivity : Activity() {
                 GatewayChoice.valueOf(extras.getString("gateway", "AUTO")),
                 extras.getString("off").orEmpty().split(',').filter { it.isNotEmpty() }.map(DiscoveryChannel::valueOf).toSet(),
             )
+            // Selects a device profile, for example ULTRA. With no "name", the model selects it.
+            "profile" -> playback.profile = extras.getString("name")?.let { name -> DeviceProfile.all.first { it.name == name } }
+            "dolby" -> playback.cast.devices.setDolby(extras.required("castId"), extras.getBoolean("enabled"))
             "connections" -> playback.preparer.connections = extras.getInt("count").coerceIn(1, 4)
             "search" -> playback.cast.devices.search(scanNetwork = true)
             "add" -> AppLog.info("ADB add: ${playback.cast.devices.add(extras.required("host"))?.target?.name}")
@@ -208,10 +212,10 @@ class AdbActivity : Activity() {
 
     /** Reads the full file through its own HTTP server. Compare the SHA-256 value with the file on the PC. */
     private suspend fun verify(extras: Bundle) {
-        val preparer = StreamPreparer(app.drives, AppLog) { localAddresses(this).firstOrNull() }
-        preparer.connections = playback.preparer.connections
+        val preparer = playback.newPreparer()
+        val target = CastTarget("", "")
         try {
-            val media = preparer.prepare(extras.video())
+            val media = preparer.prepare(MediaRequest(extras.video(), target)) { }
             val hash = withContext(Dispatchers.IO) {
                 val digest = MessageDigest.getInstance("SHA-256")
                 val buffer = ByteArray(256 * 1024)

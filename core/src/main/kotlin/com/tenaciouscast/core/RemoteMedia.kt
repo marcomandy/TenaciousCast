@@ -9,7 +9,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Content that the HTTP server can send. */
@@ -48,9 +50,29 @@ class RemoteMedia private constructor(
 
     val bytesRead get() = readCount.get()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
+    /** The blocks that are in memory, and the blocks that the buffer can hold now. */
+    private class Buffer(@Volatile var capacity: Int) {
+        val ready = AtomicInteger()
+    }
+
+    private val buffers = ConcurrentHashMap.newKeySet<Buffer>()
+
+    /** The lowest level of the active streams, from 0 to 1. It is 1 if there is no stream. */
+    val bufferLevel: Double get() = buffers.minOfOrNull { it.ready.get().toDouble() / it.capacity.coerceAtLeast(1) } ?: 1.0
+
     override suspend fun stream(start: Long, end: Long, sink: suspend (ByteArray) -> Unit) {
         require(start >= 0 && end < size) { "The range is outside the file" }
+        val buffer = Buffer(readAheadBytes / BLOCK)
+        buffers += buffer
+        try {
+            stream(start, end, buffer, sink)
+        } finally {
+            buffers -= buffer
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun stream(start: Long, end: Long, buffer: Buffer, sink: suspend (ByteArray) -> Unit) {
         coroutineScope {
             // The producer holds one block and the sink holds one block. The channel holds the rest.
             val capacity = (readAheadBytes / BLOCK - 2).coerceAtLeast(0)
@@ -59,11 +81,19 @@ class RemoteMedia private constructor(
                 while (position <= end) {
                     val offset = position
                     val length = minOf(BLOCK.toLong(), end - offset + 1).toInt()
-                    send(async { readBlock(offset, length) })
+                    send(async { readBlock(offset, length).also { buffer.ready.incrementAndGet() } })
                     position += length
                 }
             }
-            for (block in blocks) sink(block.await())
+            var left = (end - start) / BLOCK + 1
+            for (block in blocks) {
+                // Near the end, fewer blocks fill the buffer.
+                buffer.capacity = minOf(capacity + 1L, left).toInt()
+                val bytes = block.await()
+                sink(bytes)
+                buffer.ready.decrementAndGet()
+                left--
+            }
         }
     }
 

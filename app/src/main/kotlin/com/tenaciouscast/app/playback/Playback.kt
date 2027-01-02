@@ -8,16 +8,22 @@ import com.tenaciouscast.app.drives.DriveRepository
 import com.tenaciouscast.app.drives.localAddresses
 import com.tenaciouscast.app.drives.localHosts
 import com.tenaciouscast.cast.CastModule
+import com.tenaciouscast.core.AnalysisStore
 import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.DeviceProfile
 import com.tenaciouscast.core.LibraryRepository
 import com.tenaciouscast.core.Phase
 import com.tenaciouscast.core.PlaybackController
 import com.tenaciouscast.core.PlaybackEvent
 import com.tenaciouscast.core.PlaybackHistory
 import com.tenaciouscast.core.PlaybackState
+import com.tenaciouscast.core.PlaybackTarget
 import com.tenaciouscast.core.ProgressRepository
 import com.tenaciouscast.core.SourceException
 import com.tenaciouscast.core.VideoRef
+import com.tenaciouscast.media.FfmpegClient
+import com.tenaciouscast.media.MediaCache
+import com.tenaciouscast.media.MediaFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +41,7 @@ class Playback(
     private val drives: DriveRepository,
     private val store: PlaybackStore,
     private val progress: ProgressRepository,
+    private val analysis: AnalysisStore,
     private val library: () -> LibraryRepository,
 ) {
     private val saved = Channel<SavedSession?>(Channel.CONFLATED)
@@ -42,7 +49,18 @@ class Playback(
 
     private val localAddress = { localAddresses(context).firstOrNull() }
     val cast = CastModule(context, scope, AppLog, localAddress) { localHosts(context) }
-    val preparer = StreamPreparer(drives, AppLog, localAddress)
+    private val limits = WorkLimits(context)
+    private val factory = MediaFactory(
+        scope, drives, analysis, FfmpegClient(context, AppLog), MediaCache(context.filesDir.resolve("converted"), AppLog), AppLog,
+        mayWork = { action -> preparer.isBufferGood && limits.permits(action) },
+    )
+
+    /** Only for the test lab. Null selects the profile from the model. */
+    var profile: DeviceProfile? = null
+    val preparer: StreamPreparer = StreamPreparer(scope, drives, factory, ::settings, AppLog, localAddress = localAddress)
+
+    /** Only for the test lab: reads a file without playback. */
+    fun newPreparer() = StreamPreparer(scope, drives, factory, ::settings, AppLog, localAddress = localAddress).also { it.connections = preparer.connections }
     private var lastRecord: Job? = null
     private val history = object : PlaybackHistory {
         override suspend fun resumeMs(video: VideoRef) = progress.resumeMs(video)
@@ -66,6 +84,15 @@ class Playback(
             if (it != null) progress.sync()
         }
         scope.launch { drives.autoplay.collect { send(PlaybackEvent.Autoplay(it)) } }
+    }
+
+    /** The profile of the Chromecast. After a process start, the registry needs a short time. */
+    private suspend fun settings(target: CastTarget): PlaybackTarget {
+        val device = cast.devices.devices.first { it != null }.orEmpty().firstOrNull { it.target.castId == target.castId }
+        return PlaybackTarget(
+            profile ?: DeviceProfile.of(device?.model.orEmpty()), device?.isDolbyOn == true,
+            context.resources.configuration.locales[0].language,
+        )
     }
 
     val state: StateFlow<PlaybackState> get() = controller.state
@@ -150,9 +177,10 @@ class Playback(
         val next = if (state.phase == Phase.IDLE || intent == null) null else SavedSession(
             intent.video.driveId, intent.video.path, intent.target.castId, intent.target.name, position, intent.play,
             state.loadId, state.pause, state.durationMs, preparer.key ?: last?.stream, System.currentTimeMillis(),
-            intent.video.label, state.queue.map { SavedVideo(it.path, it.label) }, state.autoplay, state.isLoaded,
+            intent.video.label, state.queue.map { SavedVideo(it.path, it.label) }, state.autoplay, state.isLoaded, state.isAutomatic,
         )
         if (next == null && last == null) return
+        if (next == null) library().writeChanges()
         // The Chromecast sends a status each 10 s. Fast changes of the position are not useful.
         val isSame = next != null && last != null && abs(next.positionMs - last.positionMs) < SAVE_STEP_MS &&
             next.copy(positionMs = 0, savedAtMs = 0) == last.copy(positionMs = 0, savedAtMs = 0) &&

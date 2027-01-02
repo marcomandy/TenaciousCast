@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,6 +45,7 @@ import com.tenaciouscast.core.Phase
 import com.tenaciouscast.core.PlaybackEvent
 import com.tenaciouscast.core.PlaybackIntent
 import com.tenaciouscast.core.PlaybackState
+import com.tenaciouscast.core.Problem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -66,8 +68,9 @@ fun ControlScreen(playback: Playback, onBack: () -> Unit, onSelectDevice: (Playb
                 state.describe(LocalContext.current.resources),
                 color = if (state.recovery != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            state.preparation?.fraction?.let { LinearProgressIndicator({ it.toFloat() }, Modifier.fillMaxWidth()) }
             Position(playback, state)
-            if (state.isInterrupted) {
+            if (state.isInterrupted && state.problem != Problem.ReadyLate) {
                 Button({ playback.send(PlaybackEvent.Retry) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.try_again)) }
             }
             Buttons(playback, state)
@@ -153,6 +156,13 @@ private fun Queue(playback: Playback, state: PlaybackState) {
     Column(Modifier.fillMaxWidth()) {
         val next = state.queue.firstOrNull()
         if (next != null && state.phase != Phase.IDLE) Text(stringResource(R.string.next_video, next.title))
+        state.nextPreparation?.takeIf { next != null && state.phase != Phase.IDLE }?.let {
+            Text(
+                it.describe(LocalContext.current.resources), style = MaterialTheme.typography.bodySmall,
+                color = if (it.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            it.progress?.fraction?.let { value -> LinearProgressIndicator({ value.toFloat() }, Modifier.fillMaxWidth().padding(top = 4.dp)) }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.autoplay), Modifier.weight(1f))
             Switch(state.autoplay, { enabled -> scope.launch { playback.setAutoplay(enabled) } })

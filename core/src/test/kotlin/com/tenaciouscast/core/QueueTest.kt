@@ -1,5 +1,6 @@
 package com.tenaciouscast.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,10 +19,27 @@ class QueueTest {
         var error: SourceException? = null
         val videos = mutableListOf<String>()
 
-        override suspend fun prepare(video: VideoRef): PreparedMedia {
+        /** Not null: the preparation is a conversion that ends with this signal. */
+        var conversion: CompletableDeferred<Unit>? = null
+        var report: (MediaProgress) -> Unit = {}
+        val next = mutableListOf<String?>()
+        var nextStatus: (NextPreparation) -> Unit = {}
+
+        override suspend fun prepare(request: MediaRequest, onProgress: (MediaProgress) -> Unit): PreparedMedia {
+            val video = request.video
             videos += video.title
             error?.let { throw it }
+            report = onProgress
+            conversion?.let {
+                onProgress(MediaProgress(MediaAction.FULL, 0.1))
+                it.await()
+            }
             return PreparedMedia("http://host/v/token/0.mp4", "video/mp4", video.title, sizeBytes = 77)
+        }
+
+        override fun prepareNext(request: MediaRequest?, onStatus: (NextPreparation) -> Unit) {
+            next += request?.video?.title
+            nextStatus = onStatus
         }
 
         override suspend fun release() = Unit
@@ -304,5 +322,94 @@ class QueueTest {
         start(c)
         c.send(PlaybackEvent.Queue(videos[2], emptyList()))
         assertEquals(2, c.now.queue.size)
+    }
+
+    private fun TestScope.convertSecond(c: PlaybackController): CompletableDeferred<Unit> {
+        start(c)
+        val conversion = CompletableDeferred<Unit>()
+        preparer.conversion = conversion
+        finish(c)
+        assertEquals(Phase.PREPARING to 0.1, c.now.phase to c.now.preparation!!.fraction)
+        gateway.calls.clear()
+        return conversion
+    }
+
+    /** The Chromecast closes an idle player after approximately 5 minutes. */
+    @Test
+    fun `the queue continues after a conversion that is longer than the player stays open`() = test { c ->
+        val conversion = convertSecond(c)
+        emit { closed() }
+        assertEquals(Phase.PREPARING, c.now.phase)
+        advanceTimeBy(20 * 60_000)
+        conversion.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("connect a JOIN_OR_OPEN"), gateway.calls)
+        emit { connected() }
+        assertEquals("load 0 true", gateway.calls.last())
+        assertNull(c.now.preparation)
+    }
+
+    @Test
+    fun `a next video that is ready after 30 minutes waits for the user`() = test { c ->
+        val conversion = convertSecond(c)
+        advanceTimeBy(31 * 60_000)
+        conversion.complete(Unit)
+        runCurrent()
+        assertEquals(Phase.WAITING to Problem.ReadyLate, c.now.phase to c.now.problem)
+        assertEquals(listOf("disconnect false"), gateway.calls)
+        advanceTimeBy(5 * 60_000)
+        assertEquals(1, gateway.calls.size)
+        c.send(PlaybackEvent.Play)
+        runCurrent()
+        emit { connected() }
+        assertEquals(listOf("connect a JOIN_OR_OPEN", "load 0 true"), gateway.calls.drop(1))
+        assertEquals("e2", c.title)
+    }
+
+    @Test
+    fun `a video that the user selected always starts after its conversion`() = test { c ->
+        val conversion = CompletableDeferred<Unit>()
+        preparer.conversion = conversion
+        c.send(PlaybackEvent.Start(videos[0], tv))
+        runCurrent()
+        advanceTimeBy(90 * 60_000)
+        preparer.report(MediaProgress(MediaAction.FULL, 0.9, 60_000))
+        assertEquals(60_000L, c.now.preparation!!.remainingMs)
+        conversion.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("connect a"), gateway.calls)
+    }
+
+    @Test
+    fun `the next video gets its preparation during playback`() = test { c ->
+        start(c)
+        assertEquals(emptyList<String?>(), preparer.next)
+        play(c, 1_000, 2_000)
+        emit { media(PlayerState.PLAYING, 3_000) }
+        assertEquals(listOf<String?>("e2"), preparer.next)
+        preparer.nextStatus(NextPreparation(MediaProgress(MediaAction.AUDIO, 0.5)))
+        assertEquals(0.5, c.now.nextPreparation!!.progress!!.fraction!!, 0.0)
+        c.send(PlaybackEvent.Autoplay(false))
+        emit { media(PlayerState.PLAYING, 4_000) }
+        assertEquals(listOf("e2", null), preparer.next)
+        assertNull(c.now.nextPreparation)
+        c.send(PlaybackEvent.Autoplay(true))
+        finish(c)
+        val old = preparer.nextStatus
+        play(c, 1_000, 2_000)
+        assertEquals(listOf("e2", null, "e2", "e3"), preparer.next)
+        // A late status of the previous request.
+        old(NextPreparation(MediaProgress(MediaAction.AUDIO, 0.9)))
+        assertNull(c.now.nextPreparation)
+    }
+
+    @Test
+    fun `a user stop ends a conversion`() = test { c ->
+        val conversion = convertSecond(c)
+        c.send(PlaybackEvent.Stop)
+        conversion.complete(Unit)
+        runCurrent()
+        assertEquals(Phase.IDLE, c.now.phase)
+        assertEquals(listOf("disconnect true"), gateway.calls)
     }
 }

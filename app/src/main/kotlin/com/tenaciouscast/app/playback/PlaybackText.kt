@@ -3,6 +3,9 @@ package com.tenaciouscast.app.playback
 import android.content.res.Resources
 import com.tenaciouscast.app.R
 import com.tenaciouscast.core.EndCause
+import com.tenaciouscast.core.MediaAction
+import com.tenaciouscast.core.MediaProgress
+import com.tenaciouscast.core.NextPreparation
 import com.tenaciouscast.core.PauseCause
 import com.tenaciouscast.core.Phase
 import com.tenaciouscast.core.PlaybackState
@@ -26,9 +29,11 @@ fun PlaybackState.describe(resources: Resources): String {
     val device = intent?.target?.name.orEmpty()
     val cause = problem?.describe(resources, device)
     if (phase == Phase.WAITING) {
+        if (problem == Problem.ReadyLate) return resources.getString(R.string.problem_ready_late)
         val next = if (recovery?.isAutomatic == true) R.string.waiting_automatic else R.string.waiting_user
         return listOfNotNull(cause, resources.getString(next)).joinToString(" ")
     }
+    preparation?.takeIf { phase == Phase.PREPARING }?.let { return it.describe(resources) }
     if (recovery != null && cause != null) return "$cause ${resources.getString(R.string.status_recovering)}"
     return when (phase) {
         Phase.IDLE -> when (end) {
@@ -51,6 +56,25 @@ fun PlaybackState.describe(resources: Resources): String {
     }
 }
 
+/** For example "Preparing the video: 43%. 2 min left." */
+fun MediaProgress.describe(resources: Resources): String {
+    val percent = ((fraction ?: 0.0) * 100).toInt()
+    val text = resources.getString(if (action == MediaAction.FULL) R.string.status_converting else R.string.status_copying, percent)
+    val minutes = ((remainingMs ?: return text) + 59_999) / 60_000
+    return "$text ${resources.getString(R.string.time_left, minutes.toInt().coerceAtLeast(1))}"
+}
+
+/** One line below the title of the next video. */
+fun NextPreparation.describe(resources: Resources): String {
+    val progress = progress
+    return when {
+        error != null -> resources.getString(error!!.text())
+        progress == null -> resources.getString(R.string.next_ready)
+        progress.isWaiting -> resources.getString(R.string.next_waiting)
+        else -> progress.describe(resources)
+    }
+}
+
 private fun Problem.describe(resources: Resources, device: String) = when (this) {
     is Problem.Source -> resources.getString(error.text())
     Problem.ConnectionFailed -> resources.getString(R.string.problem_connection_failed, device)
@@ -60,5 +84,6 @@ private fun Problem.describe(resources: Resources, device: String) = when (this)
     Problem.AddressChanged -> resources.getString(R.string.problem_address_changed)
     Problem.TvOff -> resources.getString(R.string.problem_tv_off)
     Problem.PlayerClosed -> resources.getString(R.string.problem_player_closed, device)
+    Problem.ReadyLate -> resources.getString(R.string.problem_ready_late)
     Problem.ProcessKilled -> resources.getString(R.string.problem_process_killed)
 }

@@ -138,4 +138,12 @@
     <string name="autoplay">Riproduci automaticamente il video successivo</string>
     <string name="next_video">Prossimo: %1$s</string>
     <string name="position_of_duration">%1$s di %2$s</string>
+    <string name="status_converting">Conversione del video: %1$d%%.</string>
+    <string name="status_copying">Preparazione del video: %1$d%%.</string>
+    <string name="time_left">Circa %1$d min rimanenti.</string>
+    <string name="next_ready">Il prossimo video è pronto.</string>
+    <string name="next_waiting">La preparazione è in attesa: hanno priorità il video attuale, la batteria o la temperatura.</string>
+    <string name="problem_ready_late">Il prossimo video è pronto. Tocca Riproduci per avviarlo.</string>
+    <string name="dolby">Dolby</string>
+    <string name="dolby_help">Attiva Dolby solo se la TV riproduce l’audio AC-3. Se non senti l’audio, disattivalo.</string>
 </resources>

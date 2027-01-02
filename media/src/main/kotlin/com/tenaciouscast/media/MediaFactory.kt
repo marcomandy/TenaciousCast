@@ -6,6 +6,7 @@ import com.tenaciouscast.core.FfmpegCommand
 import com.tenaciouscast.core.FfprobeOutput
 import com.tenaciouscast.core.Log
 import com.tenaciouscast.core.MediaAction
+import com.tenaciouscast.core.MediaContent
 import com.tenaciouscast.core.MediaInfo
 import com.tenaciouscast.core.MediaPlan
 import com.tenaciouscast.core.MediaPlanner
@@ -29,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -90,6 +92,32 @@ class MediaFactory(
     private suspend fun probe(input: MediaInput) = input.use { url -> FfprobeOutput.parse(ffmpeg.probe(FfprobeOutput.ARGUMENTS + url), log) }
 
     suspend fun cached(media: PlannedMedia): File? = withContext(Dispatchers.IO) { cache.find(media.key) }
+
+    /**
+     * A video with a high bitrate needs a copy on the phone, because the path to the Chromecast is slow at its peaks.
+     * Returns null if the copy is not necessary or if the phone has no space.
+     */
+    suspend fun copy(media: PlannedMedia, remote: MediaContent): CopyingMedia? = withContext(Dispatchers.IO) {
+        val duration = media.info.durationMs ?: return@withContext null
+        if (media.entry.sizeBytes * 8_000 / duration.coerceAtLeast(1) <= COPY_BITRATE) return@withContext null
+        try {
+            cache.makeSpace(media.entry.sizeBytes, used + media.key)
+            cache.discard(media.key)
+            CopyingMedia(scope, remote, cache.part(media.key), log) { cache.commit(media.key) }.also { it.start() }
+        } catch (e: SourceException) {
+            log.error("The video plays without a copy on the phone", e)
+            null
+        } catch (e: IOException) {
+            log.error("The video plays without a copy on the phone", e)
+            null
+        }
+    }
+
+    /** Stops the copy. An incomplete copy has no value. */
+    suspend fun close(media: PlannedMedia, copy: CopyingMedia) = withContext(Dispatchers.IO) {
+        copy.close()
+        cache.discard(media.key)
+    }
 
     /** The cache never deletes the files of these videos. */
     fun keep(vararg media: PlannedMedia?) {
@@ -202,6 +230,7 @@ class MediaFactory(
         const val PROBE_BYTES = 2 * 1024 * 1024
         const val NEXT_BYTES = 8 * 1024 * 1024
         const val WAIT_MS = 1_000L
+        const val COPY_BITRATE = 8_000_000L
 
         /** A new start of a long conversion costs more than a long wait. */
         val READ_LIMIT = 10.minutes
