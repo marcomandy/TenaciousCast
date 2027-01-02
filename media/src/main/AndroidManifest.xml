@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- A separate process: a crash or a memory problem of FFmpeg does not stop playback. -->
+        <service
+            android:name=".FfmpegService"
+            android:exported="false"
+            android:process=":media" />
+    </application>
+</manifest>

@@ -35,8 +35,11 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** Serves published videos at `/v/<token>/<videoId>.<extension>`. Never write the [token] to a log. */
-class MediaServer(private val log: Log, val token: String = newToken()) {
+/**
+ * Serves published videos at `/v/<token>/<videoId>.<extension>`. Never write the [token] to a log.
+ * [address] limits the access. With [LOCAL], only the phone itself can connect.
+ */
+class MediaServer(private val log: Log, val token: String = newToken(), private val address: String = ALL) {
     private class Video(val content: MediaContent, val extension: String) {
         val responses = ArrayDeque<Job>()
     }
@@ -112,7 +115,7 @@ class MediaServer(private val log: Log, val token: String = newToken()) {
      * Do not move this code into a coroutine block. There, Kotlin selects `CoroutineScope.embeddedServer`.
      * Then the server is a child of that block, and the block does not end while the server is active.
      */
-    private fun engine(port: Int) = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+    private fun engine(port: Int) = embeddedServer(CIO, port = port, host = address) {
         routing {
             get(ROUTE) { call.serve() }
             head(ROUTE) { call.serve() }
@@ -239,6 +242,9 @@ class MediaServer(private val log: Log, val token: String = newToken()) {
     }
 
     companion object {
+        const val ALL = "0.0.0.0"
+        const val LOCAL = "127.0.0.1"
+
         private fun newToken() = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
 
         val DEFAULT_PORTS = listOf(8899, 8900, 8901, 0)

@@ -92,7 +92,7 @@ Do not use `smbj`. It does not support SMB1. Set the exact versions in `libs.ver
 | `:core` | Models, `NetworkSource` and `CastGateway` interfaces, state machine, compatibility rules, library classification, episode order | No |
 | `:smb` | First `NetworkSource` implementation: folder list, block reads, small file writes | No |
 | `:server` | HTTP server, `Range`, tokens | No |
-| `:media` | FFprobe analysis, FFmpeg transcode, cache | Yes |
+| `:media` | FFprobe analysis, FFmpeg transcode, cache. Only for 64-bit phones. | Yes |
 | `:cast` | Device registry and discovery. Cast SDK and direct Cast v2 adapters for `CastGateway`. | Yes |
 | `:app` | Service, notification, UI, permissions | Yes |
 | `:testlab` | Debug-only helper app for the test lab (camera capture) | Yes |
@@ -237,10 +237,10 @@ The average bitrate is not sufficient to decide. In phase 3, a 1080p video with 
 ### Transcoding rules
 
 1. Analyze the file with FFprobe and save the result. The key is path, size and modification time. The app does this when a video starts, and for the next video of the queue. It does not do this during a scan, because a scan of a large library would take hours.
-2. Check the free space. You need the expected output size plus 1 GB.
+2. Check the free space. You need the expected output size plus 2 GB.
 3. Write to a `.part` file in phone storage. Rename it only when the transcode is successful.
 4. Use `-movflags +faststart` for MP4 and `-tag:v hvc1` for HEVC.
-5. Check the result: duration within 1 s of the source, and all expected tracks present.
+5. Check the result: all expected tracks are present, and the duration is within 1 s or 0.5% of the source. If there was no read error, a difference of 5% is permitted, because the duration in an AVI file is often not exact.
 6. Show the progress and the estimated time. Then start playback automatically.
 
 Base remux command:
@@ -258,7 +258,11 @@ For audio only, use `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use the fi
 - Bitrate: 6 Mbit/s for 1080p, 3.5 Mbit/s for 720p and 1.8 Mbit/s for SD.
 - Large videos use the hardware decoder. If it fails, the app tries again one time with the software decoder.
 
-The cache has a configurable limit. The default is 20 GB. It deletes the least recently used files first. It never deletes the current video or the next video.
+**Process:** FFmpeg runs in its own process, `:media`. The playback service holds a connection to it, thus it has the same priority. A crash of FFmpeg, or a lack of memory, does not stop playback. If FFmpeg does not react to a stop in 5 s, the app closes this process.
+
+**Read errors:** FFmpeg does not report the cause of a read error, and it can report success for an input that ended too early. Thus the local HTTP server remembers the error of the drive. During a conversion, a read tries again for 10 minutes, because a new start costs more.
+
+**Cache:** the limit is 20 GB, and 2 GB always stay free. Phase 8 adds a setting for the limit. The cache deletes the least recently used files first. It never deletes the current video or the next video. The file name is a hash of the source file (drive, path, size, time) and the action. Thus a changed source file never uses an old result.
 
 ### Prepare the next episode
 
@@ -291,7 +295,7 @@ This is the largest risk of the project. If Android suspends the network or the 
 | Mechanism | Choice | Reason |
 | --- | --- | --- |
 | Playback service | Foreground, types `mediaPlayback` and `connectedDevice` | The [documentation](https://developer.android.com/develop/background-work/services/fgs/service-types) gives no time limit for these types. |
-| Transcode service | Separate, type `mediaProcessing` (Android 15 and later) | It has a limit of 6 hours in 24 hours. If it reaches the limit, playback must not be affected. |
+| Transcode | A separate process, connected to the playback service. No foreground service of its own. | The type `mediaProcessing` has a [limit of 6 hours in 24 hours](https://developer.android.com/develop/background-work/services/fgs/timeout) and needs Android 15. |
 | Battery optimization | Ask for the exemption at first start | With the screen off, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) suspends network access and ignores wake locks. The exemption allows them. |
 | CPU | `PARTIAL_WAKE_LOCK` only during playback, recovery and transcode | Prevents a stop with the screen off. No battery use when idle. |
 | Wi-Fi | `WifiLock` together with the wake lock | The mode that works with the screen off depends on the Android version and the manufacturer. On Android 15, the system changes `WIFI_MODE_FULL_HIGH_PERF` to low latency mode. That mode is not active with the screen off. See `docs/FASE0.md`. |
