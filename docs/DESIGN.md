@@ -79,7 +79,7 @@ A compatible file goes from the SMB reader to the HTTP server. A file that needs
 | HTTP server | Ktor server, CIO engine | Native coroutines. We write and test the `Range` handling. |
 | Cast | `play-services-cast-framework`, Default Media Receiver | No receiver registration. No receiver to host. |
 | Transcoding | [`dev.ffmpegkit-maintained:ffmpeg-kit-full`](https://github.com/ffmpegkit-maintained/ffmpeg), 8.1.x | The original FFmpegKit is retired. This fork is on Maven Central with an LGPL license. |
-| Local data | DataStore, and Room 3 (`androidx.room3`) from phase 2 | Room 2 is in maintenance mode. DataStore: drives and settings. Room: queue, pending progress, cache, Chromecast registry. |
+| Local data | DataStore, and Room 3 (`androidx.room3`) from phase 2 | Room 2 is in maintenance mode. DataStore: drives and settings. Room: pending progress, library, FFprobe results, Chromecast registry. |
 | Notification | `MediaSession` and `Notification.MediaStyle` of Android | No Media3: the app has no local player |
 | Navigation | Navigation 3 | The app owns the back stack as a list |
 
@@ -236,7 +236,7 @@ The average bitrate is not sufficient to decide. In phase 3, a 1080p video with 
 
 ### Transcoding rules
 
-1. Analyze the file with FFprobe and save the result. The key is path, size and modification time.
+1. Analyze the file with FFprobe and save the result. The key is path, size and modification time. The app does this when a video starts, and for the next video of the queue. It does not do this during a scan, because a scan of a large library would take hours.
 2. Check the free space. You need the expected output size plus 1 GB.
 3. Write to a `.part` file in phone storage. Rename it only when the transcode is successful.
 4. Use `-movflags +faststart` for MP4 and `-tag:v hvc1` for HEVC.
@@ -601,7 +601,7 @@ Real names are not consistent. Thus each identified item has a "Correct" menu: t
 
 A scan on SMB1 is slow. Thus the app saves the scan result in an index. It does not scan again until the user taps **Refresh**. There is no automatic refresh: not when the app opens, and not in the background.
 
-- **Index on the drive:** each root folder contains a hidden file `.tenaciouscast-library.json`. It contains the file list and the manual corrections. From phase 5, it also contains the FFprobe results. The app calculates the tree from the file list. Thus better rules apply without a new scan. A new phone, or a reinstalled app, shows the library from this file immediately.
+- **Index on the drive:** each root folder contains a hidden file `.tenaciouscast-library.json`. It contains the file list, the manual corrections and the FFprobe results. New results go to the drive after playback. Results for videos outside the library stay in the phone database. The app calculates the tree from the file list. Thus better rules apply without a new scan. A new phone, or a reinstalled app, shows the library from this file immediately.
 - **Permission:** the app writes the index only if the user permits writes on the drive.
 - **Local copy:** the same index is in the phone database, compressed. Thus the library opens also when the drive is off.
 - **First scan:** starts when the user adds a root folder. It is a full scan, with visible progress and a maximum of 4 parallel folder reads. The library fills progressively. If Android stops the app during the first scan, the scan starts again with the app. If an index is on the drive, the app shows it first. The scan then brings the progress of the other phones.
@@ -624,13 +624,17 @@ A scan on SMB1 is slow. Thus the app saves the scan result in an index. It does 
   "files": {
     "Live action/Series Name B/Season 2/S02E01.mkv": {
       "size": 1468006400, "mtime": "2026-11-30T20:01:00Z",
-      "probe": { "container": "matroska", "video": "h264", "audio": ["ac3"] }
+      "probe": {
+        "container": "matroska", "durationMs": 2712000,
+        "video": { "index": 0, "codec": "h264", "width": 1280, "height": 720, "frameRate": 25.0 },
+        "audio": [{ "index": 1, "codec": "ac3", "channels": 6, "language": "ita" }]
+      }
     }
   }
 }
 ```
 
-If two phones write the index, the app merges the corrections. For each folder, the most recent correction wins. The next refresh rebuilds the rest. An unreadable index does not block anything. The app ignores it and offers a full scan.
+If two phones write the index, the app merges the corrections and the FFprobe results. For each folder, the most recent correction wins. The next refresh rebuilds the rest. An unreadable index does not block anything. The app ignores it and offers a full scan.
 
 The classification rules are in `:core`. Test them with a table of cases: input paths and expected classification.
 

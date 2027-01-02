@@ -119,7 +119,7 @@ class LibraryRepository(
         val remote = readIndex(source, key)
         val isFirst = known.files.isEmpty()
         if (isFirst && remote != null) save(key) { it.copy(files = remote.files, updatedAtMs = remote.updatedAtMs) }
-        if (remote != null) save(key) { it.withCorrectionsOf(remote) }
+        if (remote != null) save(key) { it.merge(remote) }
         val showsPartial = isFirst && remote == null
         var progressFiles = 0
         val files = scanner.scan(
@@ -156,6 +156,32 @@ class LibraryRepository(
         scope.launch { writeIndex(key) }
     }
 
+    /** The analysis of a file, also from a different phone. */
+    suspend fun info(video: VideoRef, entry: RemoteEntry): MediaInfo? = rootsOf(video).firstNotNullOfOrNull { (root, path) ->
+        val file = LibraryFile(path, entry.sizeBytes, entry.modifiedAtMs)
+        root.index.files.firstOrNull { it.isSameContent(file) }?.info
+    }
+
+    /** Has no effect outside the library. [writeChanges] copies the result to the drive. */
+    suspend fun saveInfo(video: VideoRef, entry: RemoteEntry, info: MediaInfo) = rootsOf(video).forEach { (root, path) ->
+        save(root.key) { it.withInfo(LibraryFile(path, entry.sizeBytes, entry.modifiedAtMs, info = info)) }
+        changed += root.key
+    }
+
+    /** Writes the new analysis results. Call this after playback, because an index can be large. */
+    fun writeChanges() {
+        val keys = changed.toList()
+        changed.clear()
+        scope.launch { keys.forEach { writeIndex(it) } }
+    }
+
+    private val changed = mutableSetOf<RootKey>()
+
+    private suspend fun rootsOf(video: VideoRef) = store.roots().first().mapNotNull { root ->
+        val prefix = if (root.key.path.isEmpty()) "" else "${root.key.path}/"
+        if (root.key.driveId != video.driveId || !video.path.startsWith(prefix)) null else root to video.path.removePrefix(prefix)
+    }
+
     private suspend fun stored(key: RootKey) = store.roots().first().firstOrNull { it.key == key }
 
     private suspend fun save(key: RootKey, change: (LibraryIndex) -> LibraryIndex) = mutex.withLock {
@@ -183,7 +209,7 @@ class LibraryRepository(
         try {
             if (!drives.canWrite(key.driveId)) return@withLock
             val source = drives.source(key.driveId)
-            readIndex(source, key)?.let { remote -> save(key) { it.withCorrectionsOf(remote) } }
+            readIndex(source, key)?.let { remote -> save(key) { it.merge(remote) } }
             val index = stored(key)?.index ?: return@withLock
             // The first scan is not complete. An empty index has no use for a different phone.
             if (index.updatedAtMs == 0L && index.corrections.isEmpty()) return@withLock

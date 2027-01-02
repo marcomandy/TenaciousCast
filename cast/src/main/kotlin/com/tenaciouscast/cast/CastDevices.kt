@@ -28,6 +28,8 @@ data class PickerDevice(
     val host: String?,
     val status: DeviceStatus,
     val lastUsedMs: Long,
+    /** The TV can play AC-3 and E-AC-3. */
+    val isDolbyOn: Boolean = false,
 )
 
 /** The registry of Chromecasts with video, and the search for new ones. */
@@ -43,6 +45,7 @@ interface CastDevices {
     /** Returns null if no Chromecast with video replies at this address. */
     suspend fun add(host: String): PickerDevice?
     suspend fun markUsed(castId: String)
+    suspend fun setDolby(castId: String, isOn: Boolean)
 }
 
 internal fun statusOf(isReady: Boolean, isReachable: Boolean?) = when {
@@ -75,7 +78,7 @@ internal class DeviceFinder(
             known.map {
                 PickerDevice(
                     CastTarget(it.castId, it.name), it.model, it.host,
-                    statusOf(it.castId in ready, replies[it.castId]), it.lastUsedMs,
+                    statusOf(it.castId in ready, replies[it.castId]), it.lastUsedMs, it.isDolbyOn,
                 )
             }.sortedWith(compareByDescending<PickerDevice> { it.lastUsedMs }.thenBy { it.target.name.lowercase() })
         }.stateIn(scope, SharingStarted.Eagerly, null)
@@ -146,6 +149,8 @@ internal class DeviceFinder(
 
     override suspend fun markUsed(castId: String) = store.used(castId, clock())
 
+    override suspend fun setDolby(castId: String, isOn: Boolean) = writes.withLock { store.setDolby(castId, isOn) }
+
     suspend fun host(castId: String): String? = store.find(castId)?.host
 
     private suspend fun record(found: CastIdentity, channel: DiscoveryChannel) {
@@ -155,7 +160,7 @@ internal class DeviceFinder(
             val old = store.find(found.castId)
             val new = KnownDevice(
                 found.castId, found.name, found.model.ifEmpty { old?.model.orEmpty() }, found.host ?: old?.host,
-                clock(), channel, old?.lastUsedMs ?: 0,
+                clock(), channel, old?.lastUsedMs ?: 0, old?.isDolbyOn ?: false,
             )
             store.save(new)
             old?.copy(lastSeenMs = 0, channel = channel) != new.copy(lastSeenMs = 0)

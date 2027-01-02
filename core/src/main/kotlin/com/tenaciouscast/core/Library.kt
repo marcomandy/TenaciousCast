@@ -12,7 +12,11 @@ data class LibraryFile(
     val modifiedAtMs: Long,
     /** Different versions of the same episode. The queue plays only one version. */
     val copies: List<LibraryFile> = emptyList(),
+    /** Null until the app analyzed the file. */
+    val info: MediaInfo? = null,
 ) {
+    fun isSameContent(other: LibraryFile) = path == other.path && sizeBytes == other.sizeBytes && modifiedAtMs == other.modifiedAtMs
+
     val versions get() = listOf(this) + copies
 
     /** All versions have the same status. The newest value is valid. */

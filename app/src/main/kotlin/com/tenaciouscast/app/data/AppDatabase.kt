@@ -1,6 +1,7 @@
 package com.tenaciouscast.app.data
 
 import android.content.Context
+import androidx.room3.AutoMigration
 import androidx.room3.Dao
 import androidx.room3.Database
 import androidx.room3.Entity
@@ -9,21 +10,29 @@ import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.Upsert
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import com.tenaciouscast.core.AnalysisStore
+import com.tenaciouscast.core.DeviceProfile
 import com.tenaciouscast.core.LibraryIndex
 import com.tenaciouscast.core.LibraryStore
 import com.tenaciouscast.core.Log
+import com.tenaciouscast.core.MediaAction
+import com.tenaciouscast.core.MediaInfo
 import com.tenaciouscast.core.Progress
 import com.tenaciouscast.core.ProgressStore
+import com.tenaciouscast.core.RemoteEntry
 import com.tenaciouscast.core.RemotePath
 import com.tenaciouscast.core.RootKey
 import com.tenaciouscast.core.RootKind
 import com.tenaciouscast.core.StoredProgress
 import com.tenaciouscast.core.StoredRoot
+import com.tenaciouscast.core.VideoRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.zip.GZIPInputStream
@@ -45,6 +54,33 @@ internal data class ProgressRow(
 /** Android cannot read a row that is larger than 2 MB. Thus [content] is the compressed index. */
 @Entity(tableName = "library_root", primaryKeys = ["driveId", "path"])
 internal class RootRow(val driveId: String, val path: String, val kind: RootKind, val content: ByteArray)
+
+/** The FFprobe result of one file, as JSON. */
+@Entity(tableName = "media_info", primaryKeys = ["driveId", "path"])
+internal data class MediaInfoRow(
+    val driveId: String, val path: String, val sizeBytes: Long, val modifiedAtMs: Long, val content: String,
+)
+
+/** The player refused the cheaper actions for this file and this device profile. */
+@Entity(tableName = "media_minimum", primaryKeys = ["driveId", "path", "profile"])
+internal data class MinimumRow(
+    val driveId: String, val path: String, val profile: String, val sizeBytes: Long, val modifiedAtMs: Long, val action: MediaAction,
+)
+
+@Dao
+internal interface AnalysisDao {
+    @Query("SELECT * FROM media_info WHERE driveId = :driveId AND path = :path")
+    suspend fun info(driveId: String, path: String): MediaInfoRow?
+
+    @Upsert
+    suspend fun save(row: MediaInfoRow)
+
+    @Query("SELECT * FROM media_minimum WHERE driveId = :driveId AND path = :path AND profile = :profile")
+    suspend fun minimum(driveId: String, path: String, profile: String): MinimumRow?
+
+    @Upsert
+    suspend fun save(row: MinimumRow)
+}
 
 @Dao
 internal interface ProgressDao {
@@ -73,10 +109,14 @@ internal interface RootDao {
     suspend fun remove(driveId: String, path: String)
 }
 
-@Database(entities = [ProgressRow::class, RootRow::class], version = 1)
+@Database(
+    entities = [ProgressRow::class, RootRow::class, MediaInfoRow::class, MinimumRow::class], version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 internal abstract class AppDatabase : RoomDatabase() {
     abstract fun progress(): ProgressDao
     abstract fun roots(): RootDao
+    abstract fun analysis(): AnalysisDao
 
     companion object {
         fun open(context: Context) =
@@ -101,6 +141,31 @@ internal class RoomProgressStore(private val dao: ProgressDao) : ProgressStore {
     private fun ProgressRow.value() = StoredProgress(
         driveId, path, Progress(positionMs, durationMs, watched, updatedAtMs, sizeBytes), isPending, fileModifiedAtMs,
     )
+}
+
+internal class RoomAnalysisStore(private val dao: AnalysisDao, private val log: Log) : AnalysisStore {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun find(video: VideoRef, entry: RemoteEntry): MediaInfo? {
+        val row = dao.info(video.driveId, video.path) ?: return null
+        if (row.sizeBytes != entry.sizeBytes || row.modifiedAtMs != entry.modifiedAtMs) return null
+        return try {
+            json.decodeFromString<MediaInfo>(row.content)
+        } catch (e: SerializationException) {
+            log.error("A saved analysis is not readable", e)
+            null
+        }
+    }
+
+    override suspend fun save(video: VideoRef, entry: RemoteEntry, info: MediaInfo) =
+        dao.save(MediaInfoRow(video.driveId, video.path, entry.sizeBytes, entry.modifiedAtMs, json.encodeToString(info)))
+
+    override suspend fun minimum(video: VideoRef, entry: RemoteEntry, profile: DeviceProfile) =
+        dao.minimum(video.driveId, video.path, profile.name)
+            ?.takeIf { it.sizeBytes == entry.sizeBytes && it.modifiedAtMs == entry.modifiedAtMs }?.action ?: MediaAction.DIRECT
+
+    override suspend fun saveMinimum(video: VideoRef, entry: RemoteEntry, profile: DeviceProfile, action: MediaAction) =
+        dao.save(MinimumRow(video.driveId, video.path, profile.name, entry.sizeBytes, entry.modifiedAtMs, action))
 }
 
 internal class RoomLibraryStore(private val dao: RootDao, private val device: String, private val log: Log) : LibraryStore {

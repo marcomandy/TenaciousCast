@@ -28,6 +28,8 @@ class DeviceFinderTest {
         override suspend fun save(device: KnownDevice) = rows.update { it + (device.castId to device) }
         override suspend fun used(castId: String, timeMs: Long) =
             rows.update { it + (castId to it.getValue(castId).copy(lastUsedMs = timeMs)) }
+        override suspend fun setDolby(castId: String, isOn: Boolean) =
+            rows.update { it + (castId to it.getValue(castId).copy(isDolbyOn = isOn)) }
     }
 
     /** [queries] reply to a direct mDNS query. [devices] reply only on port 8009. */
@@ -64,6 +66,16 @@ class DeviceFinderTest {
     }
 
     private fun DeviceFinder.status() = devices.value.orEmpty().associate { it.target.castId to it.status }
+
+    @Test
+    fun `a new announcement keeps the Dolby setting`() = test { finder ->
+        sdk.value = mapOf("a" to device("a", "192.0.2.5"))
+        runCurrent()
+        finder.setDolby("a", true)
+        sdk.value = mapOf("a" to device("a", "192.0.2.6"))
+        runCurrent()
+        assertEquals("192.0.2.6" to true, finder.devices.value!!.single().let { it.host to it.isDolbyOn })
+    }
 
     @Test
     fun `the status shows who sees the device`() {

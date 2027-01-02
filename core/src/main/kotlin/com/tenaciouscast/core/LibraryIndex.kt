@@ -13,18 +13,30 @@ data class LibraryIndex(
     val corrections: Map<String, Correction> = emptyMap(),
     val updatedAtMs: Long = 0,
 ) {
-    /** For each folder, the most recent correction wins. */
-    fun withCorrectionsOf(other: LibraryIndex): LibraryIndex {
+    /** Adds the values of a different phone. For each folder, the most recent correction wins. */
+    fun merge(other: LibraryIndex): LibraryIndex {
         val all = (corrections.keys + other.corrections.keys).associateWith { folder ->
             listOfNotNull(corrections[folder], other.corrections[folder]).maxBy { it.updatedAtMs }
         }
-        return if (all == corrections) this else copy(corrections = all)
+        return copy(corrections = all, files = files.withInfoOf(other.files))
     }
 
-    /** Replaces the files below [folder]. An empty [folder] is the root. */
+    /** Has no effect if the file changed after the analysis. */
+    fun withInfo(analyzed: LibraryFile) = copy(files = files.withInfoOf(listOf(analyzed), replace = true))
+
+    private fun List<LibraryFile>.withInfoOf(others: List<LibraryFile>, replace: Boolean = false): List<LibraryFile> {
+        val known = others.filter { it.info != null }.associateBy { it.path }
+        if (known.isEmpty()) return this
+        return map { file ->
+            val other = known[file.path]?.takeIf { it.isSameContent(file) && (replace || file.info == null) }
+            if (other == null) file else file.copy(info = other.info)
+        }
+    }
+
+    /** Replaces the files below [folder]. An empty [folder] is the root. Files that did not change keep their analysis. */
     fun withFiles(folder: String, files: List<LibraryFile>, updatedAtMs: Long): LibraryIndex {
         val others = if (folder.isEmpty()) emptyList() else this.files.filterNot { it.path.startsWith("$folder/") }
-        return copy(files = others + files, updatedAtMs = updatedAtMs)
+        return copy(files = others + files.withInfoOf(this.files), updatedAtMs = updatedAtMs)
     }
 
     fun encode(rootName: String, device: String): ByteArray = json.encodeToString(
@@ -33,7 +45,7 @@ data class LibraryIndex(
             folders = corrections.mapValues { (_, it) ->
                 IndexFolder(it.kind.name.lowercase(), it.season, updatedAt = Instant.ofEpochMilli(it.updatedAtMs).toString())
             },
-            files = files.associate { it.path to IndexVideo(it.sizeBytes, Instant.ofEpochMilli(it.modifiedAtMs).toString()) },
+            files = files.associate { it.path to IndexVideo(it.sizeBytes, Instant.ofEpochMilli(it.modifiedAtMs).toString(), it.info) },
         ),
     ).encodeToByteArray()
 
@@ -48,7 +60,7 @@ data class LibraryIndex(
         fun decode(bytes: ByteArray, log: Log): LibraryIndex? = try {
             val value = json.decodeFromString<IndexFile>(bytes.decodeToString())
             LibraryIndex(
-                value.files.map { (path, file) -> LibraryFile(RemotePath.requireValid(path), file.size, Instant.parse(file.modifiedAt).toEpochMilli()) },
+                value.files.map { (path, file) -> LibraryFile(RemotePath.requireValid(path), file.size, Instant.parse(file.modifiedAt).toEpochMilli(), info = file.probe) },
                 value.folders.mapNotNull { (path, folder) ->
                     // A later version can have more types.
                     val kind = FolderKind.entries.firstOrNull { it.name.equals(folder.kind, ignoreCase = true) } ?: return@mapNotNull null
@@ -87,4 +99,4 @@ private data class IndexFile(
 private data class IndexFolder(val kind: String, val season: Int? = null, val source: String = "manual", val updatedAt: String)
 
 @Serializable
-private data class IndexVideo(val size: Long, @SerialName("mtime") val modifiedAt: String)
+private data class IndexVideo(val size: Long, @SerialName("mtime") val modifiedAt: String, val probe: MediaInfo? = null)

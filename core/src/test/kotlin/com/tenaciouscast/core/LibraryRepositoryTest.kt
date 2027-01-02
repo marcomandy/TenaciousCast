@@ -261,4 +261,44 @@ class LibraryRepositoryTest {
         assertTrue(phone.library.roots.value!!.isEmpty())
         assertEquals(1, index().files.size)
     }
+
+    private val info = MediaInfo("matroska", 60_000, VideoTrack(0, "h264", 1280, 720), listOf(AudioTrack(1, "ac3", 6, "ita")))
+
+    @Test
+    fun `an analysis goes to the drive and to a second phone`() = runTest {
+        put("Show/S01/1x01.mkv", "Show/S01/1x02.mkv")
+        val first = Phone(this)
+        first.library.addRoot(key, RootKind.SERIES)
+        settle()
+        val video = VideoRef("d", "Media/Series/Show/S01/1x01.mkv")
+        val entry = source.stat(video.path)
+        assertNull(first.library.info(video, entry))
+        first.library.saveInfo(video, entry, info)
+        assertNull("The write waits for the end of playback", index().files.firstNotNullOfOrNull { it.info })
+        first.library.writeChanges()
+        settle()
+        assertEquals(info, index().files.first { it.path.endsWith("1x01.mkv") }.info)
+        val second = Phone(this, "Second")
+        second.library.addRoot(key, RootKind.SERIES)
+        settle()
+        assertEquals(info, second.library.info(video, entry))
+        // A refresh keeps the analysis, but not for a changed file.
+        first.library.refresh(key)
+        settle()
+        assertEquals(info, first.library.info(video, entry))
+        source.put(video.path, ByteArray(99))
+        first.library.refresh(key)
+        settle()
+        assertNull(first.library.info(video, source.stat(video.path)))
+    }
+
+    @Test
+    fun `an analysis outside the library changes nothing`() = runTest {
+        val phone = Phone(this)
+        settle()
+        phone.library.saveInfo(VideoRef("d", "Other/a.mkv"), RemoteEntry("a.mkv", "Other/a.mkv", false, 1, 1), info)
+        phone.library.writeChanges()
+        settle()
+        assertNull(source.text(indexPath))
+    }
 }
