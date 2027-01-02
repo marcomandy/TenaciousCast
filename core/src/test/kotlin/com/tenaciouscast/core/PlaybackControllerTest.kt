@@ -19,6 +19,7 @@ class PlaybackControllerTest {
         var gate: CompletableDeferred<Unit>? = null
         var prepared = 0
         var released = 0
+        override var dataIdleMs: Long? = null
 
         override suspend fun prepare(video: VideoRef): PreparedMedia {
             prepared++
@@ -53,6 +54,13 @@ class PlaybackControllerTest {
         runCurrent()
         assertEquals(Phase.ACTIVE, controller.state.value.phase)
         gateway.calls.clear()
+    }
+
+    /** The position changed one time. The last position is [positionMs] + 1 s. */
+    private fun TestScope.moving(controller: PlaybackController, positionMs: Long = 0) {
+        playing(controller, positionMs)
+        gateway.media(PlayerState.PLAYING, positionMs + 1_000)
+        runCurrent()
     }
 
     private val PlaybackController.now get() = state.value
@@ -125,11 +133,14 @@ class PlaybackControllerTest {
         emit { media(PlayerState.PAUSED, 5_000) }
         advanceTimeBy(44_000)
         emit { lost() }
-        assertEquals(Phase.INTERRUPTED, c.now.phase)
-        assertEquals(Problem.TvOff, c.now.problem)
+        assertEquals(PauseCause.TV_OFF, c.now.pause)
+        advanceTimeBy(1_100)
+        assertEquals(listOf("disconnect false", "connect a JOIN"), gateway.calls)
+        emit { noPlayer() }
+        assertEquals(Phase.WAITING to Problem.TvOff, c.now.phase to c.now.problem)
+        advanceTimeBy(20 * 60_000)
+        assertEquals(2, gateway.calls.size)
         assertEquals(5_000, c.now.intent!!.positionMs)
-        advanceTimeBy(120_000)
-        assertEquals(listOf("disconnect false"), gateway.calls)
     }
 
     @Test
@@ -140,6 +151,9 @@ class PlaybackControllerTest {
         emit { lost() }
         assertEquals(Problem.ConnectionLost, c.now.problem)
         assertFalse(c.now.intent!!.play)
+        advanceTimeBy(1_100)
+        emit { noPlayer() }
+        assertEquals(Problem.PlayerClosed, c.now.problem)
     }
 
     @Test
@@ -177,58 +191,314 @@ class PlaybackControllerTest {
     }
 
     @Test
-    fun `the connection has two more attempts`() = test { c ->
+    fun `a failed connection has more attempts`() = test { c ->
         c.send(PlaybackEvent.Start(video, tv))
         runCurrent()
-        emit { connected() }
-        // FASE0, point 6: the session ends immediately after the connection.
         emit { lost() }
-        assertEquals(Phase.CONNECTING, c.now.phase)
+        assertEquals(Phase.RECOVERING, c.now.phase)
         advanceTimeBy(1_001)
-        assertEquals(2, gateway.calls.count { it == "connect a" })
+        // The app had no player on the TV. Thus it can replace a different app.
+        assertEquals(listOf("connect a", "disconnect false", "connect a"), gateway.calls)
         emit { lost() }
         advanceTimeBy(1_900)
         assertEquals(2, gateway.calls.count { it == "connect a" })
         advanceTimeBy(200)
         assertEquals(3, gateway.calls.count { it == "connect a" })
-        emit { lost() }
-        assertEquals(Problem.ConnectionFailed, c.now.problem)
+        emit { connected() }
+        emit { media(PlayerState.PLAYING) }
+        emit { media(PlayerState.PLAYING, 1_000) }
+        assertNull(c.now.recovery)
+        assertNull(c.now.problem)
     }
 
     @Test
-    fun `a successful load resets the attempts`() = test { c ->
-        c.send(PlaybackEvent.Start(video, tv))
+    fun `a session that ends immediately after the connection loads again`() = test { c ->
+        c.send(PlaybackEvent.Start(video, tv, positionMs = 300_000))
         runCurrent()
+        emit { connected() }
+        // FASE0, point 6.
         emit { lost() }
         advanceTimeBy(1_001)
         emit { connected() }
-        emit { media(PlayerState.PLAYING) }
-        assertEquals(0, c.now.failedAttempts)
+        // There was no progress. Thus the start position is exact.
+        assertEquals("load 300000 true", gateway.calls.last())
     }
 
     @Test
-    fun `no reply to a connection or a load gives a problem`() = test { c ->
+    fun `no reply to a connection or a load starts the recovery`() = test { c ->
         c.send(PlaybackEvent.Start(video, tv))
-        advanceTimeBy(3 * PlaybackMachine.CONNECT_LIMIT_MS + 3_100)
-        assertEquals(Problem.ConnectionFailed, c.now.problem)
-        c.send(PlaybackEvent.Retry)
-        runCurrent()
+        advanceTimeBy(PlaybackMachine.CONNECT_LIMIT_MS + 1)
+        assertEquals(Phase.RECOVERING to Problem.ConnectionFailed, c.now.phase to c.now.problem)
+        advanceTimeBy(1_001)
         emit { connected() }
         advanceTimeBy(PlaybackMachine.LOAD_LIMIT_MS + 1)
-        assertEquals(Problem.PlaybackFailed, c.now.problem)
+        assertEquals(Phase.RECOVERING to Problem.PlaybackFailed, c.now.phase to c.now.problem)
     }
 
     @Test
-    fun `a lost connection keeps the video and a retry loads it at the same position`() = test { c ->
+    fun `a lost connection attaches to the video with no reload`() = test { c ->
         playing(c, 30_000)
         advanceTimeBy(10_000)
         emit { lost() }
         assertEquals(Problem.ConnectionLost, c.now.problem)
+        advanceTimeBy(1_001)
+        emit { connected(load = loadId) }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        emit { media(PlayerState.PLAYING, 41_500) }
+        emit { media(PlayerState.PLAYING, 42_500) }
+        assertNull(c.now.recovery)
+        assertEquals(42_500, c.positionMs)
+        assertEquals(listOf("disconnect false", "connect a JOIN_OR_OPEN"), gateway.calls)
+    }
+
+    @Test
+    fun `a Chromecast with no video loads it again 5 s before the last position`() = test { c ->
+        moving(c, 30_000)
+        advanceTimeBy(10_000)
+        emit { lost() }
+        advanceTimeBy(1_001)
+        emit { connected() }
+        assertEquals("load 36000 true", gateway.calls.last())
         assertEquals(0, preparer.released)
+    }
+
+    @Test
+    fun `a different app during an interruption stops the recovery`() = test { c ->
+        moving(c)
+        emit { lost() }
+        advanceTimeBy(1_001)
+        emit { closed() }
+        assertEquals(EndCause.STOPPED_ON_TV, c.now.end)
+        advanceTimeBy(600_000)
+        assertEquals(listOf("disconnect false", "connect a JOIN_OR_OPEN", "disconnect false"), gateway.calls)
+    }
+
+    @Test
+    fun `a video that ended during an interruption does not start again`() = test { c ->
+        moving(c, 590_000)
+        emit { lost() }
+        advanceTimeBy(1_001)
+        emit { lost() }
+        advanceTimeBy(12_000)
+        emit { connected() }
+        assertEquals(EndCause.FINISHED, c.now.end)
+        assertFalse(gateway.calls.any { it.startsWith("load") })
+    }
+
+    @Test
+    fun `a pause on the TV during an interruption stays a pause`() = test { c ->
+        moving(c)
+        emit { lost() }
+        advanceTimeBy(1_001)
+        emit { connected(load = loadId) }
+        emit { media(PlayerState.PAUSED, 20_000) }
+        assertEquals(PauseCause.EXTERNAL, c.now.pause)
+        assertNull(c.now.recovery)
+        advanceTimeBy(60_000)
+        assertFalse("play" in gateway.calls)
+    }
+
+    @Test
+    fun `an external pause and a lost connection never start playback`() = test { c ->
+        moving(c)
+        emit { media(PlayerState.PAUSED, 20_000) }
+        advanceTimeBy(130_000)
+        emit { lost() }
+        advanceTimeBy(1_001)
+        emit { connected(load = loadId) }
+        emit { media(PlayerState.PAUSED, 20_000) }
+        assertEquals(Phase.ACTIVE to PauseCause.EXTERNAL, c.now.phase to c.now.pause)
+        assertEquals(listOf("disconnect false", "connect a JOIN"), gateway.calls)
+    }
+
+    @Test
+    fun `a pause and a play during the recovery reach the Chromecast`() {
+        for ((wanted, command) in listOf(PlaybackEvent.Pause to "pause", PlaybackEvent.Play to "play")) test { c ->
+            moving(c)
+            if (wanted == PlaybackEvent.Play) {
+                c.send(PlaybackEvent.Pause)
+                emit { media(PlayerState.PAUSED, 20_000) }
+            }
+            emit { lost() }
+            c.send(wanted)
+            advanceTimeBy(1_001)
+            emit { connected(load = loadId) }
+            assertEquals(command, gateway.calls.last())
+            emit { media(if (wanted == PlaybackEvent.Play) PlayerState.PAUSED else PlayerState.PLAYING, 20_000) }
+            assertEquals(wanted == PlaybackEvent.Play, c.now.intent!!.play)
+            assertEquals(if (wanted == PlaybackEvent.Play) null else PauseCause.USER, c.now.pause)
+        }
+    }
+
+    @Test
+    fun `a stop during the recovery stops all attempts`() = test { c ->
+        moving(c)
+        emit { lost() }
+        c.send(PlaybackEvent.Stop)
+        advanceTimeBy(600_000)
+        assertEquals(EndCause.STOPPED_BY_USER, c.now.end)
+        assertFalse(gateway.calls.any { it.startsWith("connect") })
+    }
+
+    @Test
+    fun `a position that does not change for 20 s loads the video again`() = test { c ->
+        moving(c, 30_000)
+        repeat(2) {
+            advanceTimeBy(9_000)
+            emit { media(PlayerState.BUFFERING, 31_000) }
+        }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        advanceTimeBy(2_100)
+        assertEquals(Problem.Stalled, c.now.problem)
+        advanceTimeBy(1_001)
+        // The connection is good.
+        assertEquals(listOf("load 26000 true"), gateway.calls)
+    }
+
+    @Test
+    fun `no status from the Chromecast is a lost connection`() = test { c ->
+        moving(c, 30_000)
+        advanceTimeBy(20_001)
+        assertEquals(Problem.ConnectionLost, c.now.problem)
+        assertEquals(false, c.now.recovery!!.needsReload)
+    }
+
+    @Test
+    fun `slow data is not a stall for 60 s`() = test { c ->
+        preparer.dataIdleMs = 300
+        moving(c, 30_000)
+        emit { media(PlayerState.BUFFERING, 31_000) }
+        repeat(5) {
+            advanceTimeBy(10_000)
+            emit { media(PlayerState.BUFFERING, 31_000) }
+        }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        advanceTimeBy(11_000)
+        assertEquals(Problem.Stalled, c.now.problem)
+    }
+
+    @Test
+    fun `a paused video has no stall`() = test { c ->
+        moving(c)
+        c.send(PlaybackEvent.Pause)
+        emit { media(PlayerState.PAUSED, 20_000) }
+        advanceTimeBy(300_000)
+        assertEquals(Phase.ACTIVE, c.now.phase)
+    }
+
+    @Test
+    fun `a player that continues by itself stops the recovery`() = test { c ->
+        moving(c, 30_000)
+        preparer.error = SourceException.Unreachable("Drive off")
+        emit { media(PlayerState.BUFFERING, 31_000) }
+        advanceTimeBy(15_000)
+        emit { media(PlayerState.BUFFERING, 31_000) }
+        advanceTimeBy(30_000)
+        assertTrue(c.now.recovery != null)
+        emit { media(PlayerState.PLAYING, 32_000) }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        assertNull(c.now.recovery)
+        assertFalse(gateway.calls.any { it.startsWith("load") })
+    }
+
+    @Test
+    fun `a new phone address loads the video with the new URL`() = test { c ->
+        c.send(PlaybackEvent.Network("host"))
+        moving(c, 30_000)
+        c.send(PlaybackEvent.Network("host"))
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        c.send(PlaybackEvent.Network("other"))
+        runCurrent()
+        assertTrue(c.now.recovery!!.needsReload)
+        emit { connected(load = loadId) }
+        assertTrue(gateway.calls.last().startsWith("load 2"))
+    }
+
+    @Test
+    fun `the network comes back and the next attempt starts immediately`() = test { c ->
+        c.send(PlaybackEvent.Network("host"))
+        moving(c)
+        c.send(PlaybackEvent.Network(null))
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        emit { lost() }
+        preparer.error = SourceException.Unreachable("No network")
+        advanceTimeBy(11 * 60_000)
+        assertEquals(Phase.WAITING, c.now.phase)
+        preparer.error = null
+        c.send(PlaybackEvent.Network("host"))
+        runCurrent()
+        assertEquals("connect a JOIN_OR_OPEN", gateway.calls.last())
+        emit { connected(load = loadId) }
+        emit { media(PlayerState.PLAYING, 50_000) }
+        emit { media(PlayerState.PLAYING, 51_000) }
+        // The limit of the waiting state must not stop a video that plays.
+        repeat(400) {
+            advanceTimeBy(10_000)
+            emit { media(PlayerState.PLAYING, 52_000 + it * 1_000L) }
+        }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+    }
+
+    @Test
+    fun `the recovery has attempts at least every 10 s, then waits`() = test { c ->
+        moving(c)
+        preparer.error = SourceException.Unreachable("Drive off")
+        val before = preparer.prepared
+        emit { lost() }
+        advanceTimeBy(60_000)
+        assertEquals(8, preparer.prepared - before)
+        advanceTimeBy(10 * 60_000)
+        assertEquals(Phase.WAITING, c.now.phase)
+        assertTrue(c.now.recovery!!.isAutomatic)
+        advanceTimeBy(PlaybackMachine.RELEASE_MS + 60_000)
+        assertEquals(EndCause.TIMEOUT, c.now.end)
+    }
+
+    @Test
+    fun `a file that fails three times at the same position stops the automatic attempts`() = test { c ->
+        moving(c, 100_000)
+        repeat(3) {
+            assertEquals(Phase.ACTIVE, c.now.phase)
+            emit { media(PlayerState.IDLE, 0, IdleReason.ERROR) }
+            advanceTimeBy(6_000)
+            if (it < 2) emit { media(PlayerState.PLAYING, c.now.intent!!.positionMs) }
+            if (it < 2) emit { media(PlayerState.PLAYING, c.now.intent!!.positionMs + 1_000) }
+        }
+        assertEquals(Phase.WAITING to Problem.PlaybackFailed, c.now.phase to c.now.problem)
+        val loads = gateway.calls.size
+        advanceTimeBy(600_000)
+        assertEquals(loads, gateway.calls.size)
         c.send(PlaybackEvent.Retry)
         runCurrent()
+        assertEquals(loads + 1, gateway.calls.size)
+    }
+
+    @Test
+    fun `a saved playback attaches after a process kill`() = test { c ->
+        c.send(PlaybackEvent.Restore(SavedPlayback(PlaybackIntent(video, tv, 90_000, play = true), 7, null, 600_000)))
+        runCurrent()
+        assertEquals(listOf("connect a JOIN_OR_OPEN"), gateway.calls)
+        gateway.restored(7)
+        emit { connected(load = 7) }
+        emit { media(PlayerState.PLAYING, 95_000) }
+        emit { media(PlayerState.PLAYING, 96_000) }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        assertNull(c.now.recovery)
+    }
+
+    @Test
+    fun `a saved pause stays a pause after a process kill`() = test { c ->
+        val intent = PlaybackIntent(video, tv, 90_000, play = false)
+        c.send(PlaybackEvent.Restore(SavedPlayback(intent, 7, PauseCause.EXTERNAL, 600_000)))
+        runCurrent()
+        emit { noPlayer() }
+        assertEquals(Phase.WAITING, c.now.phase)
+        advanceTimeBy(600_000)
+        assertEquals(listOf("connect a JOIN"), gateway.calls)
+        c.send(PlaybackEvent.Play)
+        runCurrent()
         emit { connected() }
-        assertEquals("load 40000 true", gateway.calls.last())
+        assertEquals("load 85000 true", gateway.calls.last())
     }
 
     @Test
@@ -266,11 +536,12 @@ class PlaybackControllerTest {
     }
 
     @Test
-    fun `an error of the player is an interruption`() = test { c ->
-        playing(c, 7_000)
+    fun `an error of the player loads the video again`() = test { c ->
+        moving(c, 7_000)
         emit { media(PlayerState.IDLE, 0, IdleReason.ERROR) }
         assertEquals(Problem.PlaybackFailed, c.now.problem)
-        assertEquals(7_000, c.now.intent!!.positionMs)
+        advanceTimeBy(1_001)
+        assertEquals(listOf("load 3000 true"), gateway.calls)
     }
 
     @Test
@@ -357,8 +628,10 @@ class PlaybackControllerTest {
         c.send(PlaybackEvent.Pause)
         advanceTimeBy(1_000)
         c.send(PlaybackEvent.Play)
-        emit { media(PlayerState.PLAYING) }
-        advanceTimeBy(PlaybackMachine.RELEASE_MS * 2)
+        repeat(400) {
+            emit { media(PlayerState.PLAYING, it * 10_000L % 600_000) }
+            advanceTimeBy(10_000)
+        }
         assertEquals(Phase.ACTIVE, c.now.phase)
     }
 
@@ -368,6 +641,10 @@ class PlaybackControllerTest {
         c.send(PlaybackEvent.Start(video, tv))
         runCurrent()
         assertEquals(Problem.Source(preparer.error!!), c.now.problem)
+        // A missing file is not a temporary failure.
+        assertEquals(Phase.WAITING, c.now.phase)
+        advanceTimeBy(300_000)
+        assertEquals(1, preparer.prepared)
         assertFalse(gateway.calls.any { it.startsWith("connect") })
     }
 

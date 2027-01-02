@@ -27,18 +27,20 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** Serves published videos at `/v/<token>/<videoId>.<extension>`. Each instance has a new token. */
-class MediaServer(private val log: Log) {
+/** Serves published videos at `/v/<token>/<videoId>.<extension>`. Never write the [token] to a log. */
+class MediaServer(private val log: Log, val token: String = newToken()) {
     private class Video(val content: MediaContent, val extension: String) {
         val responses = ArrayDeque<Job>()
     }
 
-    private val token = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
     private val videos = ConcurrentHashMap<String, Video>()
     private val served = AtomicLong()
     private var server: EmbeddedServer<*, *>? = null
@@ -71,6 +73,17 @@ class MediaServer(private val log: Log) {
     fun url(host: String, id: String): String {
         val video = requireNotNull(videos[id]) { "The video is not published" }
         return "http://$host:$port/v/$token/$id.${video.extension}"
+    }
+
+    /** Returns false if the server does not accept a connection from the phone itself. */
+    suspend fun isActive() = withContext(Dispatchers.IO) {
+        try {
+            Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2_000) }
+            true
+        } catch (e: IOException) {
+            log.error("The HTTP server does not respond", e)
+            false
+        }
     }
 
     /** Tries each port in order. Port 0 selects a free port. */
@@ -226,6 +239,8 @@ class MediaServer(private val log: Log) {
     }
 
     companion object {
+        private fun newToken() = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+
         val DEFAULT_PORTS = listOf(8899, 8900, 8901, 0)
         const val MAXIMUM_RESPONSES = 2
         private const val STEP = 64 * 1024

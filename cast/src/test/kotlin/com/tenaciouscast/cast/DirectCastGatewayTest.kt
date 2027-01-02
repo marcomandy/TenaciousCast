@@ -2,6 +2,7 @@ package com.tenaciouscast.cast
 
 import com.tenaciouscast.core.CastEvent
 import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.ConnectMode
 import com.tenaciouscast.core.DisconnectReason
 import com.tenaciouscast.core.IdleReason
 import com.tenaciouscast.core.ListLog
@@ -27,7 +28,7 @@ class DirectCastGatewayTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val tv = FakeChromecast()
     private val log = ListLog()
-    private val gateway = DirectCastGateway(scope, log, tv.port, pingMillis = 100) { "127.0.0.1" }
+    private val gateway = DirectCastGateway(scope, log, "me", tv.port, pingMillis = 100) { "127.0.0.1" }
     private val events: ReceiveChannel<CastEvent> = gateway.events.produceIn(scope)
     private val target = CastTarget("ab12", "TV")
     private val media = PreparedMedia("http://192.0.2.1/v/secret-token/0.mp4", "video/mp4", "Title")
@@ -151,7 +152,7 @@ class DirectCastGatewayTest {
         }
         gateway.connect(1, target)
         assertEquals(1, (next() as CastEvent.Disconnected).connectionId)
-        val other = DirectCastGateway(scope, log, tv.port) { null }
+        val other = DirectCastGateway(scope, log, "me", tv.port) { null }
         val otherEvents = other.events.produceIn(scope)
         other.connect(9, target)
         assertTrue(withTimeout(5_000) { otherEvents.receive() } is CastEvent.Disconnected)
@@ -172,6 +173,80 @@ class DirectCastGatewayTest {
         playing()
         gateway.connect(2, target)
         assertEquals(CastEvent.Connected(2), next())
+    }
+
+    /** A new process connects to the player of the old process. */
+    private suspend fun join(mode: ConnectMode): CastEvent {
+        gateway.connect(2, target, mode)
+        return next()
+    }
+
+    private suspend fun openPlayer(state: String?) {
+        playing()
+        gateway.disconnect(stopReceiver = false)
+        tv.openApp = DEFAULT_RECEIVER
+        tv.playerState = state
+        tv.received.clear()
+    }
+
+    @Test
+    fun `a join finds our video and controls it`() = runBlocking {
+        openPlayer("PLAYING")
+        assertEquals(CastEvent.Connected(2, 7), join(ConnectMode.JOIN))
+        assertEquals(CastEvent.Media(2, 7, PlayerState.PLAYING, null, 40_000, 600_000), next())
+        gateway.pause()
+        waitFor { tv.count("PAUSE") == 1 }
+        assertEquals(0, tv.count("LAUNCH") + tv.count("LOAD"))
+    }
+
+    @Test
+    fun `a join does not touch a different app or a different sender`() = runBlocking {
+        openPlayer("PLAYING")
+        tv.openApp = "OTHER"
+        assertEquals(DisconnectReason.CLOSED, (join(ConnectMode.JOIN_OR_OPEN) as CastEvent.Disconnected).reason)
+        tv.openApp = DEFAULT_RECEIVER
+        val other = DirectCastGateway(scope, log, "other-phone", tv.port) { "127.0.0.1" }
+        val otherEvents = other.events.produceIn(scope)
+        other.connect(3, target, ConnectMode.JOIN_OR_OPEN)
+        val event = withTimeout(5_000) { otherEvents.receive() }
+        assertEquals(DisconnectReason.CLOSED, (event as CastEvent.Disconnected).reason)
+        assertEquals(0, tv.count("LAUNCH") + tv.count("LOAD") + tv.count("STOP"))
+    }
+
+    @Test
+    fun `a join opens the player on an idle TV only if this is permitted`() = runBlocking {
+        tv.openApp = FakeChromecast.BACKDROP
+        assertEquals(DisconnectReason.NO_PLAYER, (join(ConnectMode.JOIN) as CastEvent.Disconnected).reason)
+        assertEquals(0, tv.count("LAUNCH"))
+        assertEquals(CastEvent.Connected(2), join(ConnectMode.JOIN_OR_OPEN))
+        assertEquals(1, tv.count("LAUNCH"))
+    }
+
+    @Test
+    fun `an open player with no video or with an error accepts a load`() = runBlocking {
+        for (state in listOf(null, "IDLE")) {
+            openPlayer(state)
+            tv.onMessage = { type, body ->
+                val isJoin = type == "GET_STATUS" && state != null && body.int("requestId") == 2
+                if (isJoin) mediaStatus("IDLE", 0.0, "ERROR", withMedia = true, request = 2)
+                isJoin
+            }
+            assertEquals(CastEvent.Connected(2), join(ConnectMode.JOIN_OR_OPEN))
+            gateway.load(8, media, 0, autoplay = true)
+            assertEquals(8, nextMedia().loadId)
+            tv.onMessage = { _, _ -> false }
+            tv.openApp = null
+        }
+    }
+
+    @Test
+    fun `a Chromecast that does not open the player is a lost connection`() = runBlocking {
+        tv.onMessage = { type, _ -> type == "LAUNCH" }
+        val quick = DirectCastGateway(scope, log, "me", tv.port, pingMillis = 50, openMillis = 300) { "127.0.0.1" }
+        val quickEvents = quick.events.produceIn(scope)
+        quick.connect(1, target)
+        val event = withTimeout(5_000) { quickEvents.receive() }
+        assertEquals(DisconnectReason.LOST, (event as CastEvent.Disconnected).reason)
     }
 
     @Test

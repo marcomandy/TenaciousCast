@@ -3,6 +3,7 @@ package com.tenaciouscast.cast
 import com.tenaciouscast.core.CastEvent
 import com.tenaciouscast.core.CastGateway
 import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.ConnectMode
 import com.tenaciouscast.core.DisconnectReason
 import com.tenaciouscast.core.IdleReason
 import com.tenaciouscast.core.Log
@@ -23,28 +24,27 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
-import java.util.UUID
 
 internal const val DEFAULT_RECEIVER = "CC1AD845"
-
-/** Marks the videos of this process. A different phone can use the same load ID. */
-internal val senderMark: String = UUID.randomUUID().toString()
 
 /** Controls a Chromecast by its IP address, with the Cast v2 protocol. It does not use the Cast SDK. */
 internal class DirectCastGateway(
     private val scope: CoroutineScope,
     private val log: Log,
+    /** Marks the videos of this app. A different phone can use the same load ID. */
+    private val senderMark: String,
     private val port: Int = CAST_PORT,
     private val pingMillis: Long = 5_000,
+    private val openMillis: Long = 20_000,
     private val host: suspend (castId: String) -> String?,
 ) : CastGateway {
     private val channel = Channel<CastEvent>(Channel.UNLIMITED)
     override val events = channel.receiveAsFlow()
     private var session: Session? = null
 
-    override fun connect(connectionId: Int, target: CastTarget) {
+    override fun connect(connectionId: Int, target: CastTarget, mode: ConnectMode) {
         val previous = session?.also { it.finish(stopReceiver = false) }
-        session = Session(connectionId, target, previous?.job)
+        session = Session(connectionId, target, mode, previous?.job)
     }
 
     override fun disconnect(stopReceiver: Boolean) {
@@ -70,7 +70,19 @@ internal class DirectCastGateway(
 
     private class Outgoing(val destination: String, val namespace: String, val body: JsonObject)
 
-    private inner class Session(private val id: Int, private val target: CastTarget, previous: Job?) {
+    private inner class Session(
+        private val id: Int,
+        private val target: CastTarget,
+        private val mode: ConnectMode,
+        previous: Job?,
+    ) {
+        private var isConnected = false
+
+        /** The number of the request that asks an open player for its video. */
+        private var joinRequest: Int? = null
+        private var isLaunched = false
+        private var lastPlayer: PlayerState? = null
+
         private val outgoing = Channel<Outgoing>(Channel.UNLIMITED)
         private val lock = Any()
 
@@ -105,20 +117,35 @@ internal class DirectCastGateway(
                 coroutineScope {
                     val writer = launch { write(cast) }
                     val timer = launch { poll() }
+                    val limit = launch {
+                        delay(openMillis)
+                        if (!isConnected) end(DisconnectReason.LOST, "The Chromecast did not open the player")
+                    }
                     try {
                         send(RECEIVER_ID, Namespace.CONNECTION, message("CONNECT"))
-                        request(RECEIVER_ID, Namespace.RECEIVER, "LAUNCH") { put("appId", DEFAULT_RECEIVER) }
+                        if (mode == ConnectMode.NEW) launchPlayer() else request(RECEIVER_ID, Namespace.RECEIVER, "GET_STATUS")
                         while (!isFinished) handle(cast.receive())
                     } catch (e: IOException) {
                         // After "finish", the writer closes the socket.
                         if (!isFinished) throw e
                     } finally {
                         timer.cancel()
+                        limit.cancel()
                         if (isFinished) withTimeoutOrNull(FINISH_MILLIS) { writer.join() }
                         writer.cancel()
                     }
                 }
             }
+        }
+
+        private fun launchPlayer() {
+            isLaunched = true
+            request(RECEIVER_ID, Namespace.RECEIVER, "LAUNCH") { put("appId", DEFAULT_RECEIVER) }
+        }
+
+        private fun connected(loadId: Int?) {
+            isConnected = true
+            emit(CastEvent.Connected(id, loadId))
         }
 
         private suspend fun write(cast: CastChannel) {
@@ -222,7 +249,9 @@ internal class DirectCastGateway(
                 "PING" -> send(received.source, received.namespace, message("PONG"))
                 "RECEIVER_STATUS" -> received.body.child("status")?.let(::receiver)
                 "MEDIA_STATUS" -> if (received.source == transport) {
-                    received.body.children("status").forEach { media(it, received.body.int("requestId")) }
+                    val request = received.body.int("requestId")
+                    val all = received.body.children("status")
+                    if (isConnected || join(all, request)) all.forEach { media(it, request) }
                 }
                 "LAUNCH_ERROR" -> end(DisconnectReason.LOST, "Launch error: ${received.body.text("reason")}")
                 "LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST", "INVALID_PLAYER_STATE" -> failed(received)
@@ -247,6 +276,7 @@ internal class DirectCastGateway(
             val now = status.boolean("isStandBy") to status.boolean("isActiveInput")
             val apps = status.children("applications")
             if (transport == null) {
+                if (!isLaunched && !canOpen(apps)) return
                 val app = apps.firstOrNull { it.text("appId") == DEFAULT_RECEIVER } ?: return
                 val destination = app.text("transportId") ?: return
                 synchronized(lock) {
@@ -254,7 +284,8 @@ internal class DirectCastGateway(
                     receiverSession = app.text("sessionId")
                 }
                 send(destination, Namespace.CONNECTION, message("CONNECT"))
-                emit(CastEvent.Connected(id))
+                if (isLaunched) connected(loadId = null)
+                else joinRequest = request(destination, Namespace.MEDIA, "GET_STATUS")
             } else if (apps.none { it.text("sessionId") == receiverSession }) {
                 return end(DisconnectReason.CLOSED, "Active app: ${apps.firstOrNull()?.text("displayName")}")
             } else if (isClosedByReceiver) {
@@ -266,12 +297,45 @@ internal class DirectCastGateway(
             }
         }
 
+        /** Returns true if our player can be open. */
+        private fun canOpen(apps: List<JsonObject>): Boolean {
+            if (apps.any { it.text("appId") == DEFAULT_RECEIVER }) return true
+            when {
+                apps.any { it.boolean("isIdleScreen") != true } ->
+                    end(DisconnectReason.CLOSED, "Active app: ${apps.first().text("displayName")}")
+                mode == ConnectMode.JOIN -> end(DisconnectReason.NO_PLAYER, "The TV is idle")
+                else -> launchPlayer()
+            }
+            return false
+        }
+
+        /** Looks for our video in a player that is already open. Returns true if the player has it. */
+        private fun join(all: List<JsonObject>, replyTo: Int?): Boolean {
+            if (replyTo != joinRequest) return false
+            // A player with an error cannot continue.
+            val videos = all.filter { it.child("media") != null && it.text("idleReason") != "ERROR" }
+            val ours = videos.firstNotNullOfOrNull { loadIdOf(it) }
+            when {
+                ours != null -> {
+                    currentLoad = ours
+                    connected(ours)
+                }
+                videos.any { it.text("playerState") != "IDLE" } ->
+                    end(DisconnectReason.CLOSED, "The player has a video of a different sender")
+                mode == ConnectMode.JOIN -> end(DisconnectReason.NO_PLAYER, "The player has no video")
+                else -> connected(loadId = null)
+            }
+            return ours != null
+        }
+
+        private fun loadIdOf(status: JsonObject) =
+            status.child("media")?.child("customData")?.takeIf { it.text("sender") == senderMark }?.int("loadId")
+
         private fun media(status: JsonObject, replyTo: Int?): Unit = synchronized(lock) {
             val number = status.int("mediaSessionId") ?: return
             val info = status.child("media")
             // Only the first status of a video contains its data.
-            val mark = info?.child("customData")
-            if (mark?.text("sender") == senderMark) mark.int("loadId")?.let { loads[number] = it }
+            loadIdOf(status)?.let { loads[number] = it }
             loadRequests.remove(replyTo)?.let { loads[number] = it }
             val loadId = loads[number]
             if (loadId == currentLoad) mediaSession = number
@@ -283,6 +347,11 @@ internal class DirectCastGateway(
                 "LOADING" -> PlayerState.LOADING
                 "IDLE" -> if (extended == "LOADING") PlayerState.LOADING else PlayerState.IDLE
                 else -> return log.info("The player state $state is not known")
+            }
+            if (player != lastPlayer) {
+                lastPlayer = player
+                // A request ID that is not 0 means that a Cast sender caused this change. See tools/testlab/cast-record.py.
+                log.info("Cast status: player=$player requestId=$replyTo load=$loadId")
             }
             val idle = when (status.text("idleReason")) {
                 "FINISHED" -> IdleReason.FINISHED

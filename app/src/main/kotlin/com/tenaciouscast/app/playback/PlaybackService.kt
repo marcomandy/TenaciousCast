@@ -29,6 +29,7 @@ import com.tenaciouscast.core.PlaybackState
 import com.tenaciouscast.core.PlayerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -43,6 +44,7 @@ class PlaybackService : Service() {
     private lateinit var session: MediaSession
     private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
+    private var display: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,21 +69,32 @@ class PlaybackService : Service() {
         // Android requires this also when playback ends immediately.
         startInForeground()
         AppLog.info("Playback service started")
-        scope.launch { observe() }
         scope.launch { measure() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startInForeground()
+        // Android starts the service again with no intent after a process kill.
+        if (intent == null && playback.isIdle) {
+            scope.launch { if (playback.restore()) show() else finish() }
+            return START_STICKY
+        }
         when (intent?.action) {
             ACTION_TOGGLE -> playback.toggle()
             ACTION_BACK -> playback.send(PlaybackEvent.SeekBy(-STEP_MS))
             ACTION_FORWARD -> playback.send(PlaybackEvent.SeekBy(STEP_MS))
             ACTION_STOP -> playback.send(PlaybackEvent.Stop)
         }
-        if (playback.isIdle) finish()
-        // Recovery after a process kill is part of phase 3.
-        return START_NOT_STICKY
+        if (playback.isIdle) {
+            finish()
+            return START_NOT_STICKY
+        }
+        show()
+        return START_STICKY
+    }
+
+    private fun show() {
+        if (display == null) display = scope.launch { observe() }
     }
 
     private suspend fun observe() {
@@ -125,7 +138,7 @@ class PlaybackService : Service() {
         }
     }
 
-    private val PlaybackState.isPausable get() = phase != Phase.INTERRUPTED && pause == null
+    private val PlaybackState.isPausable get() = phase != Phase.WAITING && pause == null
 
     private fun showSession(state: PlaybackState) {
         session.setMetadata(
@@ -175,13 +188,20 @@ class PlaybackService : Service() {
 
     private fun startInForeground() {
         val notification = notification(playback.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: IllegalStateException) {
+            // After a process kill, Android can refuse this if the battery exemption is not active.
+            AppLog.error("Android refused the foreground service", e)
+            stopSelf()
         }
     }
 
@@ -191,7 +211,7 @@ class PlaybackService : Service() {
         val toggle = if (state.isPausable) R.drawable.pause to R.string.pause else R.drawable.play to R.string.play
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.cast)
-            .setContentTitle(state.intent?.video?.title)
+            .setContentTitle(state.intent?.video?.title ?: getString(R.string.app_name))
             .setContentText(state.describe(resources))
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))

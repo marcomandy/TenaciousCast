@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,9 +61,12 @@ fun ControlScreen(playback: Playback, onBack: () -> Unit, onSelectDevice: (Playb
             Text(intent.video.title, style = MaterialTheme.typography.headlineSmall)
             Text(
                 state.describe(LocalContext.current.resources),
-                color = if (state.phase == Phase.INTERRUPTED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (state.recovery != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Position(playback, state)
+            if (state.isInterrupted) {
+                Button({ playback.send(PlaybackEvent.Retry) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.try_again)) }
+            }
             Buttons(playback, state)
             Device(state, intent, onSelectDevice)
         }
@@ -103,7 +107,7 @@ private fun Position(playback: Playback, state: PlaybackState) {
 @Composable
 private fun Buttons(playback: Playback, state: PlaybackState) {
     val isActive = state.phase == Phase.ACTIVE
-    val showsPlay = state.pause != null || state.phase == Phase.INTERRUPTED || state.phase == Phase.IDLE
+    val showsPlay = state.pause != null || state.phase == Phase.WAITING || state.phase == Phase.IDLE
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         IconButton({ playback.send(PlaybackEvent.SeekBy(-10_000)) }, Modifier.size(56.dp), enabled = isActive) {
             Icon(painterResource(R.drawable.back_10), stringResource(R.string.back_10), Modifier.size(36.dp))
@@ -120,7 +124,6 @@ private fun Buttons(playback: Playback, state: PlaybackState) {
                 painterResource(if (showsPlay) R.drawable.play else R.drawable.pause),
                 stringResource(
                     when {
-                        state.phase == Phase.INTERRUPTED -> R.string.try_again
                         showsPlay -> R.string.play
                         else -> R.string.pause
                     },
@@ -147,7 +150,7 @@ private val PlaybackState.restartMs: Long
 
 @Composable
 private fun Device(state: PlaybackState, intent: PlaybackIntent, onSelectDevice: (PlaybackIntent) -> Unit) {
-    val canChange = state.phase == Phase.IDLE || state.phase == Phase.INTERRUPTED
+    val canChange = state.phase == Phase.IDLE || state.phase == Phase.WAITING
     Column(Modifier.fillMaxWidth()) {
         OutlinedButton({ onSelectDevice(intent.copy(positionMs = state.restartMs)) }, Modifier.fillMaxWidth(), enabled = canChange) {
             Icon(painterResource(R.drawable.cast), null)
@@ -161,7 +164,7 @@ private fun Device(state: PlaybackState, intent: PlaybackIntent, onSelectDevice:
 /** Shows the active video below the other screens. */
 @Composable
 fun PlaybackBar(playback: Playback, state: PlaybackState, onOpen: () -> Unit) = Surface(tonalElevation = 3.dp) {
-    val showsPlay = state.pause != null || state.phase == Phase.INTERRUPTED
+    val showsPlay = state.pause != null || state.phase == Phase.WAITING
     ListItem(
         headlineContent = { Text(state.intent?.video?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {

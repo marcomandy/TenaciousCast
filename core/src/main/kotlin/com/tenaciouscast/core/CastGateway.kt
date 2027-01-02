@@ -14,7 +14,7 @@ interface CastGateway {
     val events: Flow<CastEvent>
 
     /** Closes the previous connection first, with no event. */
-    fun connect(connectionId: Int, target: CastTarget)
+    fun connect(connectionId: Int, target: CastTarget, mode: ConnectMode = ConnectMode.NEW)
 
     /** [stopReceiver] also closes the player on the TV. Gives no event. */
     fun disconnect(stopReceiver: Boolean)
@@ -23,6 +23,17 @@ interface CastGateway {
     fun play()
     fun pause()
     fun seek(positionMs: Long)
+}
+
+enum class ConnectMode {
+    /** Opens our player. Replaces a different app. */
+    NEW,
+
+    /** Joins our player if it is open. Opens it on an idle TV. Does not replace a different app or video. */
+    JOIN_OR_OPEN,
+
+    /** Joins our player if it is open. Opens nothing. */
+    JOIN,
 }
 
 enum class PlayerState { LOADING, BUFFERING, PLAYING, PAUSED, IDLE }
@@ -35,13 +46,17 @@ enum class DisconnectReason {
 
     /** Somebody closed our player, or started a different app. */
     CLOSED,
+
+    /** Only for [ConnectMode.JOIN]: the TV is idle. */
+    NO_PLAYER,
 }
 
 /** Each event has the ID of its connection. Thus the state machine can discard a late event. */
 sealed interface CastEvent {
     val connectionId: Int
 
-    data class Connected(override val connectionId: Int) : CastEvent
+    /** [loadId] is the video of this app that the player has now. */
+    data class Connected(override val connectionId: Int, val loadId: Int? = null) : CastEvent
 
     /** Also tells that a connection attempt failed. */
     data class Disconnected(

@@ -15,17 +15,34 @@ import com.tenaciouscast.core.PlaybackEvent
 import com.tenaciouscast.core.PlaybackState
 import com.tenaciouscast.core.VideoRef
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** Connects the controller, the Chromecasts and the service. Use it only from the main thread. */
-class Playback(private val context: Context, private val scope: CoroutineScope, drives: DriveRepository) {
+class Playback(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    drives: DriveRepository,
+    private val store: PlaybackStore,
+) {
+    private val saved = Channel<SavedSession?>(Channel.CONFLATED)
+    private var lastSaved: SavedSession? = null
+
     private val localAddress = { localAddresses(context).firstOrNull() }
     val cast = CastModule(context, scope, AppLog, localAddress) { localHosts(context) }
     val preparer = StreamPreparer(drives, AppLog, localAddress)
     private val controller =
         PlaybackController(scope, cast.gateway, preparer, SystemClock::elapsedRealtime, AppLog, ::onState)
     private var isVisible = false
+
+    init {
+        scope.launch(Dispatchers.IO) { for (session in saved) if (session == null) store.delete() else store.save(session) }
+        NetworkMonitor(context) { send(PlaybackEvent.Network(it)) }
+    }
 
     val state: StateFlow<PlaybackState> get() = controller.state
     val positionMs get() = controller.positionMs
@@ -44,12 +61,24 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         }
     }
 
+    /** Continues the video after a process kill. Returns false if there is no video to continue. */
+    suspend fun restore(): Boolean {
+        val session = withContext(Dispatchers.IO) { store.load(System.currentTimeMillis()) }
+        // The user can start a video during this read.
+        if (!isIdle) return true
+        if (session == null) return false
+        AppLog.info("Android stopped the process. The app continues the video")
+        preparer.restore(session.stream)
+        controller.send(PlaybackEvent.Restore(session.playback()))
+        return true
+    }
+
     fun send(event: PlaybackEvent) = controller.send(event)
 
-    /** Play, pause, or a new try after an interruption. */
+    /** Play, pause, or a new try while the app waits. */
     fun toggle() {
         val now = state.value
-        send(if (now.phase == Phase.INTERRUPTED || now.pause != null) PlaybackEvent.Play else PlaybackEvent.Pause)
+        send(if (now.phase == Phase.WAITING || now.pause != null) PlaybackEvent.Play else PlaybackEvent.Pause)
     }
 
     fun onVisible(visible: Boolean) {
@@ -62,5 +91,28 @@ class Playback(private val context: Context, private val scope: CoroutineScope, 
         val position = state.positionMs(SystemClock.elapsedRealtime())
         AppLog.context = "state=${state.phase}/${state.player} load=${state.loadId} pos=$position"
         cast.setSdkScan(isVisible || state.phase != Phase.IDLE)
+        save(state, position)
+    }
+
+    private fun save(state: PlaybackState, position: Long) {
+        val intent = state.intent
+        val last = lastSaved
+        val next = if (state.phase == Phase.IDLE || intent == null) null else SavedSession(
+            intent.video.driveId, intent.video.path, intent.target.castId, intent.target.name, position, intent.play,
+            state.loadId, state.pause, state.durationMs, preparer.key ?: last?.stream, System.currentTimeMillis(),
+        )
+        if (next == null && last == null) return
+        // The Chromecast sends a status each 10 s. Fast changes of the position are not useful.
+        val isSame = next != null && last != null && abs(next.positionMs - last.positionMs) < SAVE_STEP_MS &&
+            next.copy(positionMs = 0, savedAtMs = 0) == last.copy(positionMs = 0, savedAtMs = 0) &&
+            next.savedAtMs - last.savedAtMs < SAVE_LIMIT_MS
+        if (isSame) return
+        lastSaved = next
+        saved.trySend(next)
+    }
+
+    private companion object {
+        const val SAVE_STEP_MS = 5_000L
+        const val SAVE_LIMIT_MS = 60_000L
     }
 }

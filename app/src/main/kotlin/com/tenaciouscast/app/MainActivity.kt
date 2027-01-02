@@ -158,7 +158,7 @@ private fun Navigation(app: App, opensControl: Boolean, onControlOpen: () -> Uni
                     }
                     entry<DevicePickerKey> { key ->
                         // A network scan can take bandwidth from the video.
-                        val canScan = state.phase == Phase.IDLE || state.phase == Phase.INTERRUPTED
+                        val canScan = state.phase == Phase.IDLE || state.phase == Phase.WAITING
                         DevicePickerScreen(playback.cast.devices, canScan, back) { target ->
                             playback.start(VideoRef(key.driveId, key.path), target, key.positionMs)
                             control()

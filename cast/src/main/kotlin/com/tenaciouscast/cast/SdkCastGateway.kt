@@ -15,6 +15,7 @@ import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.tenaciouscast.core.CastEvent
 import com.tenaciouscast.core.CastGateway
 import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.ConnectMode
 import com.tenaciouscast.core.DisconnectReason
 import com.tenaciouscast.core.IdleReason
 import com.tenaciouscast.core.Log
@@ -32,6 +33,7 @@ import org.json.JSONObject
 internal class SdkCastGateway(
     private val scope: CoroutineScope,
     private val sdk: CastSdk,
+    private val senderMark: String,
     private val log: Log,
 ) : CastGateway {
     private val channel = Channel<CastEvent>(Channel.UNLIMITED)
@@ -44,6 +46,7 @@ internal class SdkCastGateway(
     private var client: RemoteMediaClient? = null
     private var start: Job? = null
     private var poll: Job? = null
+    private var suspension: Job? = null
 
     private val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
@@ -55,9 +58,9 @@ internal class SdkCastGateway(
         override fun onSessionEnding(session: CastSession) = Unit
         override fun onSessionEnded(session: CastSession, error: Int) = ended(session, "ended", error)
         override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = Unit
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = resumed(session)
         override fun onSessionResumeFailed(session: CastSession, error: Int) = ended(session, "resume failed", error)
-        override fun onSessionSuspended(session: CastSession, reason: Int) = ended(session, "suspended", reason)
+        override fun onSessionSuspended(session: CastSession, reason: Int) = suspended(session, reason)
     }
 
     private val media = object : RemoteMediaClient.Callback() {
@@ -72,7 +75,8 @@ internal class SdkCastGateway(
         }
     }
 
-    override fun connect(connectionId: Int, target: CastTarget) {
+    /** The SDK cannot join a player without a launch. Thus it ignores [mode]. */
+    override fun connect(connectionId: Int, target: CastTarget, mode: ConnectMode) {
         disconnect(stopReceiver = false)
         id = connectionId
         isActive = true
@@ -97,6 +101,7 @@ internal class SdkCastGateway(
         isActive = false
         start?.cancel()
         poll?.cancel()
+        suspension?.cancel()
         client?.unregisterCallback(media)
         client = null
         session?.removeCastListener(device)
@@ -113,8 +118,29 @@ internal class SdkCastGateway(
         poll = scope.launch {
             while (true) {
                 delay(POLL_MILLIS)
-                remote.requestStatus()
+                client?.requestStatus()
             }
+        }
+    }
+
+    private fun suspended(suspended: CastSession, reason: Int) {
+        if (!isActive || suspended !== session) return
+        log.info("The Cast session is suspended: reason=$reason")
+        suspension?.cancel()
+        suspension = scope.launch {
+            delay(RESUME_MILLIS)
+            ended(suspended, "suspended", reason)
+        }
+    }
+
+    private fun resumed(resumed: CastSession) {
+        if (!isActive || resumed !== session) return
+        log.info("The Cast SDK resumed the session")
+        suspension?.cancel()
+        client?.unregisterCallback(media)
+        client = resumed.remoteMediaClient?.also {
+            it.registerCallback(media)
+            it.requestStatus()
         }
     }
 
@@ -218,6 +244,7 @@ internal class SdkCastGateway(
 
     private companion object {
         const val POLL_MILLIS = 10_000L
+        const val RESUME_MILLIS = 15_000L
     }
 }
 

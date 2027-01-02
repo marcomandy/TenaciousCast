@@ -21,6 +21,12 @@ fun SourceException.text() = when (this) {
 /** The status in plain words, for the notification and the Control screen. */
 fun PlaybackState.describe(resources: Resources): String {
     val device = intent?.target?.name.orEmpty()
+    val cause = problem?.describe(resources, device)
+    if (phase == Phase.WAITING) {
+        val next = if (recovery?.isAutomatic == true) R.string.waiting_automatic else R.string.waiting_user
+        return listOfNotNull(cause, resources.getString(next)).joinToString(" ")
+    }
+    if (recovery != null && cause != null) return "$cause ${resources.getString(R.string.status_recovering)}"
     return when (phase) {
         Phase.IDLE -> when (end) {
             EndCause.FINISHED -> resources.getString(R.string.status_finished)
@@ -31,6 +37,7 @@ fun PlaybackState.describe(resources: Resources): String {
         Phase.PREPARING -> resources.getString(R.string.status_preparing)
         Phase.CONNECTING -> resources.getString(R.string.status_connecting, device)
         Phase.LOADING -> resources.getString(R.string.status_loading, device)
+        Phase.RECOVERING, Phase.WAITING -> resources.getString(R.string.status_recovering)
         Phase.ACTIVE -> when {
             pause == PauseCause.USER -> resources.getString(R.string.status_paused, device)
             pause == PauseCause.EXTERNAL -> resources.getString(R.string.status_paused_on_tv, device)
@@ -38,12 +45,17 @@ fun PlaybackState.describe(resources: Resources): String {
             player == PlayerState.PLAYING -> resources.getString(R.string.status_playing, device)
             else -> resources.getString(R.string.status_loading, device)
         }
-        Phase.INTERRUPTED -> when (val cause = problem) {
-            is Problem.Source -> resources.getString(cause.error.text())
-            Problem.ConnectionFailed -> resources.getString(R.string.problem_connection_failed, device)
-            Problem.PlaybackFailed -> resources.getString(R.string.problem_playback_failed, device)
-            Problem.TvOff -> resources.getString(R.string.status_tv_off)
-            Problem.ConnectionLost, null -> resources.getString(R.string.problem_connection_lost, device)
-        }
     }
+}
+
+private fun Problem.describe(resources: Resources, device: String) = when (this) {
+    is Problem.Source -> resources.getString(error.text())
+    Problem.ConnectionFailed -> resources.getString(R.string.problem_connection_failed, device)
+    Problem.ConnectionLost -> resources.getString(R.string.problem_connection_lost, device)
+    Problem.PlaybackFailed -> resources.getString(R.string.problem_playback_failed, device)
+    Problem.Stalled -> resources.getString(R.string.problem_stalled, device)
+    Problem.AddressChanged -> resources.getString(R.string.problem_address_changed)
+    Problem.TvOff -> resources.getString(R.string.problem_tv_off)
+    Problem.PlayerClosed -> resources.getString(R.string.problem_player_closed, device)
+    Problem.ProcessKilled -> resources.getString(R.string.problem_process_killed)
 }

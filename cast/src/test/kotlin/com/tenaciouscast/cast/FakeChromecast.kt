@@ -26,6 +26,10 @@ internal class FakeChromecast : Closeable {
     private var mediaInfo = "{}"
     var mediaSession = 0
 
+    /** The app that is open now. Not null makes the device reply to status requests. */
+    var openApp: String? = null
+    var playerState: String? = null
+
     init {
         thread(isDaemon = true) {
             try {
@@ -49,18 +53,24 @@ internal class FakeChromecast : Closeable {
                 val body = Json.parseToJsonElement(message.payload).jsonObject
                 val type = body.text("type").orEmpty()
                 received += type to body
-                if (!silent && !onMessage(type, body)) reply(type, body)
+                if (!silent && !onMessage(type, body)) reply(type, body, message.namespace)
             }
         } catch (e: IOException) {
             sockets -= socket
         }
     }
 
-    private fun reply(type: String, body: JsonObject) {
+    private fun reply(type: String, body: JsonObject, namespace: String) {
         val request = body.int("requestId") ?: 0
         when (type) {
             "PING" -> send(RECEIVER_ID, Namespace.HEARTBEAT, """{"type":"PONG"}""")
             "LAUNCH" -> receiverStatus(request = request)
+            "GET_STATUS" -> if (openApp != null) {
+                if (namespace == Namespace.RECEIVER) return receiverStatus(openApp, request = request)
+                val state = playerState
+                if (state != null) return mediaStatus(state, 40.0, withMedia = true, request = request)
+                send("t-s1", Namespace.MEDIA, """{"type":"MEDIA_STATUS","requestId":$request,"status":[]}""")
+            }
             "GET_DEVICE_INFO" -> send(
                 RECEIVER_ID, Namespace.DISCOVERY,
                 """{"type":"DEVICE_INFO","requestId":$request,"deviceId":"AB-12","friendlyName":"Téléviseur",""" +
@@ -78,7 +88,10 @@ internal class FakeChromecast : Closeable {
     }
 
     fun receiverStatus(app: String? = DEFAULT_RECEIVER, session: String = "s1", extra: String = "", request: Int = 0) {
-        val apps = app?.let { """{"appId":"$it","displayName":"App","sessionId":"$session","transportId":"t-$session"}""" }
+        val apps = app?.let {
+            """{"appId":"$it","displayName":"App","sessionId":"$session",""" +
+                """"isIdleScreen":${it == BACKDROP},"transportId":"t-$session"}"""
+        }
         send(
             RECEIVER_ID, Namespace.RECEIVER,
             """{"type":"RECEIVER_STATUS","requestId":$request,"status":{"applications":[${apps.orEmpty()}]$extra}}""",
@@ -121,9 +134,11 @@ internal class FakeChromecast : Closeable {
         dropConnections()
     }
 
-    private companion object {
+    companion object {
+        const val BACKDROP = "E8C28D3C"
+
         /** `keytool` of the JDK makes a self-signed certificate. */
-        val context: SSLContext by lazy {
+        private val context: SSLContext by lazy {
             val file = File.createTempFile("chromecast", ".p12").apply { delete() }
             val secret = "test-password"
             val process = ProcessBuilder(

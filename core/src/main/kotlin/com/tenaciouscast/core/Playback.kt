@@ -1,6 +1,14 @@
 package com.tenaciouscast.core
 
-enum class Phase { IDLE, PREPARING, CONNECTING, LOADING, ACTIVE, INTERRUPTED }
+enum class Phase {
+    IDLE, PREPARING, CONNECTING, LOADING, ACTIVE,
+
+    /** Between two recovery attempts. An attempt uses the phases from [PREPARING] to [ACTIVE]. */
+    RECOVERING,
+
+    /** The automatic recovery ended, or it is slow. The user can try again. */
+    WAITING,
+}
 
 enum class PauseCause { USER, EXTERNAL, TV_OFF }
 
@@ -9,19 +17,39 @@ enum class EndCause { FINISHED, STOPPED_BY_USER, STOPPED_ON_TV, TIMEOUT }
 sealed interface Problem {
     data class Source(val error: SourceException) : Problem
 
-    /** All connection attempts failed. */
     data object ConnectionFailed : Problem
     data object ConnectionLost : Problem
 
     /** The Chromecast refused the video or stopped with an error. */
     data object PlaybackFailed : Problem
+
+    /** The position did not change during playback. */
+    data object Stalled : Problem
+    data object AddressChanged : Problem
     data object TvOff : Problem
+
+    /** The player closed during a pause. */
+    data object PlayerClosed : Problem
+
+    /** Android stopped the process. */
+    data object ProcessKilled : Problem
 }
 
 /** The user intent. After a failure, the app goes back to it. */
 data class PlaybackIntent(val video: VideoRef, val target: CastTarget, val positionMs: Long, val play: Boolean)
 
-enum class Timer { CONNECT_RETRY, CONNECT_LIMIT, LOAD_LIMIT, RELEASE }
+/** The data that permits a recovery after a process kill. */
+data class SavedPlayback(val intent: PlaybackIntent, val loadId: Int, val pause: PauseCause?, val durationMs: Long?)
+
+/** [needsReload] means that the player on the TV cannot continue. If not, the app attaches to it. */
+data class Recovery(
+    val startedAtMs: Long,
+    val attempts: Int = 0,
+    val needsReload: Boolean = false,
+    val isAutomatic: Boolean = true,
+)
+
+enum class Timer { RETRY, CONNECT_LIMIT, LOAD_LIMIT, STALL, RELEASE }
 
 /** All times come from the clock of the controller. */
 data class PlaybackState(
@@ -33,7 +61,22 @@ data class PlaybackState(
     val loadId: Int = 0,
     /** True from the "connected" event to the end of the connection. */
     val connected: Boolean = false,
-    val failedAttempts: Int = 0,
+    /** Not null from a failure to the next progress of the video. */
+    val recovery: Recovery? = null,
+    /** Our player was open on the TV for this video. */
+    val hadPlayer: Boolean = false,
+    /** The last position that the Chromecast sent, and the time of its last change. */
+    val seenPositionMs: Long? = null,
+    val progressAtMs: Long? = null,
+    val heardAtMs: Long = 0,
+    /** The start of the stall check. */
+    val watchedAtMs: Long = 0,
+    /** The time of a failure during playback. The TV can continue from its buffer. */
+    val lostAtMs: Long? = null,
+    val failedPositionMs: Long = 0,
+    val failures: Int = 0,
+    /** The phone address. Null means no network. */
+    val host: String? = null,
     val player: PlayerState? = null,
     val positionAtMs: Long = 0,
     val durationMs: Long? = null,
@@ -49,6 +92,7 @@ data class PlaybackState(
     val timers: Map<Timer, Int> = emptyMap(),
     val timerSerial: Int = 0,
 ) {
+    val isInterrupted get() = phase == Phase.RECOVERING || phase == Phase.WAITING
     val isMoving get() = phase == Phase.ACTIVE && player == PlayerState.PLAYING && pause == null
 
     fun positionMs(nowMs: Long): Long {
@@ -66,19 +110,27 @@ sealed interface PlaybackEvent {
     data class SeekBy(val deltaMs: Long) : PlaybackEvent
     data object Stop : PlaybackEvent
 
-    /** Goes back to the intent after an interruption. */
+    /** Starts the next recovery attempt now. */
     data object Retry : PlaybackEvent
+
+    /** Continues after a process kill. */
+    data class Restore(val saved: SavedPlayback) : PlaybackEvent
+
+    /** The phone has a new address, or no address. */
+    data class Network(val host: String?) : PlaybackEvent
 
     data class Prepared(val requestId: Int, val media: PreparedMedia) : PlaybackEvent
     data class PreparationFailed(val requestId: Int, val error: SourceException) : PlaybackEvent
     data class Cast(val event: CastEvent) : PlaybackEvent
-    data class TimerEnded(val timer: Timer, val serial: Int) : PlaybackEvent
+
+    /** [dataIdleMs] is the time since the HTTP server sent data. */
+    data class TimerEnded(val timer: Timer, val serial: Int, val dataIdleMs: Long? = null) : PlaybackEvent
 }
 
 sealed interface PlaybackCommand {
     data class Prepare(val requestId: Int, val video: VideoRef) : PlaybackCommand
     data object Release : PlaybackCommand
-    data class Connect(val connectionId: Int, val target: CastTarget) : PlaybackCommand
+    data class Connect(val connectionId: Int, val target: CastTarget, val mode: ConnectMode) : PlaybackCommand
     data class Disconnect(val stopReceiver: Boolean) : PlaybackCommand
     data class Load(val loadId: Int, val media: PreparedMedia, val startMs: Long, val autoplay: Boolean) :
         PlaybackCommand

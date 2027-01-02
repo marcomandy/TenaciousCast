@@ -56,6 +56,9 @@ class AdbActivity : Activity() {
             "pause" -> playback.send(PlaybackEvent.Pause)
             "resume" -> playback.send(PlaybackEvent.Play)
             "stop" -> playback.send(PlaybackEvent.Stop)
+            "retry" -> playback.send(PlaybackEvent.Retry)
+            // Simulates a change of the phone address. The HTTP server does not change.
+            "network" -> playback.send(PlaybackEvent.Network(extras.getString("host")))
             "seek" -> playback.send(PlaybackEvent.SeekTo(extras.getInt("seconds") * 1000L))
             "simulate" -> playback.cast.simulate(
                 GatewayChoice.valueOf(extras.getString("gateway", "AUTO")),

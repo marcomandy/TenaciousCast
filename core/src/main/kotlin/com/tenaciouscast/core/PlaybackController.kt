@@ -59,7 +59,7 @@ class PlaybackController(
             log.info("${old.phase} -> ${new.phase} pause=${new.pause} player=${new.player} event=$event")
         }
         if (new.problem != null && new.problem != old.problem) {
-            log.error("Playback interrupted: ${new.problem}", (new.problem as? Problem.Source)?.error)
+            log.error("Playback problem: ${new.problem}", (new.problem as? Problem.Source)?.error)
         }
         step.commands.forEach(::execute)
     }
@@ -70,7 +70,7 @@ class PlaybackController(
         when (command) {
             is PlaybackCommand.Prepare -> replaceMedia { prepare(command) }
             PlaybackCommand.Release -> replaceMedia { preparer.release() }
-            is PlaybackCommand.Connect -> gateway.connect(command.connectionId, command.target)
+            is PlaybackCommand.Connect -> gateway.connect(command.connectionId, command.target, command.mode)
             is PlaybackCommand.Disconnect -> gateway.disconnect(command.stopReceiver)
             is PlaybackCommand.Load -> gateway.load(command.loadId, command.media, command.startMs, command.autoplay)
             PlaybackCommand.Play -> gateway.play()
@@ -80,7 +80,7 @@ class PlaybackController(
                 timers.remove(command.timer)?.cancel()
                 timers[command.timer] = scope.launch {
                     delay(command.delayMs)
-                    send(PlaybackEvent.TimerEnded(command.timer, command.serial))
+                    send(PlaybackEvent.TimerEnded(command.timer, command.serial, preparer.dataIdleMs))
                 }
             }
         }

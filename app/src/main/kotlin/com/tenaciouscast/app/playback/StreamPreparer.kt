@@ -28,32 +28,61 @@ class StreamPreparer(
 
     @Volatile
     private var server: MediaServer? = null
+    private var current: VideoRef? = null
+    private var restored: StreamKey? = null
 
     val bytesRead get() = media?.bytesRead ?: 0
     val bytesServed get() = server?.bytesServed ?: 0
+    override val dataIdleMs get() = server?.lastServedNanos?.let { (System.nanoTime() - it) / 1_000_000 }
+
+    /** Identifies the URL of the current video. */
+    val key get() = server?.let { StreamKey(it.port, it.token) }
+
+    /** The next video gets the URL that it had before the process kill. */
+    fun restore(key: StreamKey?) {
+        restored = key
+    }
 
     override suspend fun prepare(video: VideoRef): PreparedMedia {
-        release()
-        val opened = RemoteMedia.open(drives.source(video.driveId), video.path, log, connections).also { media = it }
         val host = localAddress()?.hostAddress ?: throw SourceException.Unreachable("The phone has no local address")
-        // Each session has a new server, and thus a new token.
-        val http = MediaServer(log).also { server = it }
+        val http = server
+        if (video == current && http != null && isHealthy(video)) return prepared(video, http, host)
+        val key = restored ?: key.takeIf { video == current }
+        release()
+        restored = key
+        val opened = RemoteMedia.open(drives.source(video.driveId), video.path, log, connections).also { media = it }
+        // A new video has a new token.
+        val next = (if (key == null) MediaServer(log) else MediaServer(log, key.token)).also { server = it }
         try {
-            http.start()
+            next.start(listOfNotNull(key?.port) + MediaServer.DEFAULT_PORTS)
         } catch (e: IOException) {
             throw SourceException.Other("The HTTP server cannot start", e)
         }
-        val extension = video.title.substringAfterLast('.', "").lowercase()
-        http.publish(VIDEO_ID, extension, opened)
+        next.publish(VIDEO_ID, video.extension, opened)
+        current = video
+        restored = null
         log.info("Video ready: size=${opened.size} connections=$connections")
-        return PreparedMedia(http.url(host, VIDEO_ID), VideoType.mime(extension), video.title)
+        return prepared(video, next, host)
     }
+
+    /** Throws if the drive does not respond. Returns false if the video must be opened again. */
+    private suspend fun isHealthy(video: VideoRef): Boolean {
+        val entry = drives.source(video.driveId).stat(video.path)
+        return entry.sizeBytes == media?.size && server?.isActive() == true
+    }
+
+    private fun prepared(video: VideoRef, http: MediaServer, host: String) =
+        PreparedMedia(http.url(host, VIDEO_ID), VideoType.mime(video.extension), video.title)
+
+    private val VideoRef.extension get() = title.substringAfterLast('.', "").lowercase()
 
     override suspend fun release() = withContext(NonCancellable) {
         server?.stop()
         server = null
         media?.close()
         media = null
+        current = null
+        restored = null
     }
 
     private companion object {
