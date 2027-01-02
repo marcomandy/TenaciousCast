@@ -34,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import android.media.session.PlaybackState as SessionState
 
@@ -45,6 +46,7 @@ class PlaybackService : Service() {
     private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var wifiLock: WifiManager.WifiLock
     private var display: Job? = null
+    private var end: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,6 +85,7 @@ class PlaybackService : Service() {
             ACTION_TOGGLE -> playback.toggle()
             ACTION_BACK -> playback.send(PlaybackEvent.SeekBy(-STEP_MS))
             ACTION_FORWARD -> playback.send(PlaybackEvent.SeekBy(STEP_MS))
+            ACTION_NEXT -> playback.send(PlaybackEvent.Next)
             ACTION_STOP -> playback.send(PlaybackEvent.Stop)
         }
         if (playback.isIdle) {
@@ -102,7 +105,7 @@ class PlaybackService : Service() {
         playback.state.collect { state ->
             if (state.phase == Phase.IDLE) return@collect finish()
             showSession(state)
-            val content = listOf(state.intent?.video, state.describe(resources), state.isPausable)
+            val content = listOf(state.intent?.video, state.describe(resources), state.isPausable, state.queue.isEmpty())
             // Android limits the rate of notification updates.
             if (content != shown) {
                 shown = content
@@ -158,7 +161,7 @@ class PlaybackService : Service() {
             SessionState.Builder()
                 .setState(value, state.positionMs(now), if (state.isMoving) 1f else 0f, now)
                 .setActions(
-                    SessionState.ACTION_PLAY or SessionState.ACTION_PAUSE or SessionState.ACTION_PLAY_PAUSE or
+                    (if (state.queue.isEmpty()) 0 else SessionState.ACTION_SKIP_TO_NEXT) or SessionState.ACTION_PLAY or SessionState.ACTION_PAUSE or SessionState.ACTION_PLAY_PAUSE or
                         SessionState.ACTION_STOP or SessionState.ACTION_SEEK_TO or SessionState.ACTION_REWIND or
                         SessionState.ACTION_FAST_FORWARD,
                 )
@@ -174,6 +177,7 @@ class PlaybackService : Service() {
         override fun onPlay() = playback.send(PlaybackEvent.Play)
         override fun onPause() = playback.send(PlaybackEvent.Pause)
         override fun onStop() = playback.send(PlaybackEvent.Stop)
+        override fun onSkipToNext() = playback.send(PlaybackEvent.Next)
         override fun onSeekTo(position: Long) = playback.send(PlaybackEvent.SeekTo(position))
         override fun onRewind() = playback.send(PlaybackEvent.SeekBy(-STEP_MS))
         override fun onFastForward() = playback.send(PlaybackEvent.SeekBy(STEP_MS))
@@ -218,6 +222,7 @@ class PlaybackService : Service() {
             .addAction(action(R.drawable.back_10, R.string.back_10, ACTION_BACK))
             .addAction(action(toggle.first, toggle.second, ACTION_TOGGLE))
             .addAction(action(R.drawable.forward_10, R.string.forward_10, ACTION_FORWARD))
+            .apply { if (state.queue.isNotEmpty()) addAction(action(R.drawable.next, R.string.next, ACTION_NEXT)) }
             .addAction(action(R.drawable.stop, R.string.stop, ACTION_STOP))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setShowWhen(false)
@@ -232,9 +237,17 @@ class PlaybackService : Service() {
         ),
     ).build()
 
+    /** The locks stay active until the last position is on the drive. */
     private fun finish() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (end?.isActive == true) return
+        end = scope.launch {
+            // The record of the last position starts immediately after the change of the state.
+            delay(200)
+            withTimeoutOrNull(FLUSH_LIMIT_MS) { playback.flush() }
+            if (!playback.isIdle) return@launch
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -256,10 +269,12 @@ class PlaybackService : Service() {
         const val CHANNEL = "playback"
         const val NOTIFICATION_ID = 1
         const val METRIC_MS = 10_000L
+        const val FLUSH_LIMIT_MS = 15_000L
         const val STEP_MS = 10_000L
         const val ACTION_TOGGLE = "com.tenaciouscast.app.TOGGLE"
         const val ACTION_BACK = "com.tenaciouscast.app.BACK_10"
         const val ACTION_FORWARD = "com.tenaciouscast.app.FORWARD_10"
+        const val ACTION_NEXT = "com.tenaciouscast.app.NEXT"
         const val ACTION_STOP = "com.tenaciouscast.app.STOP"
     }
 }

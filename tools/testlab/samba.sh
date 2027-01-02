@@ -2,11 +2,13 @@
 # Runs SMB1 test shares as a normal user. Docker and root access are not necessary.
 # Share "videos": guest access, read-only.
 # Share "private": user "tester", password "test-password", permits writes. These credentials are only for tests.
+# Share "library": same user, permits writes. It has the test library. No automatic test deletes its files.
 # Usage: samba.sh start|stop|restart|status
 set -euo pipefail
 LAB="${TENACIOUSCAST_LAB:-$HOME/.cache/tenaciouscast-lab}"
 VIDEOS="$LAB/videos"
 PRIVATE="$LAB/private"
+LIBRARY="$LAB/library"
 TEST_USER="tester"
 TEST_PASSWORD="test-password"
 # Set SMB_RUN and SMB_PORT to run a second, independent server.
@@ -23,7 +25,7 @@ start() {
     (cd "$LAB/debs" && apt-get download samba)
     dpkg-deb -x "$LAB"/debs/samba_*.deb "$LAB/samba"
   fi
-  mkdir -p "$VIDEOS" "$PRIVATE" "$RUN"/{private,state,cache,lock,pid,ncalrpc}
+  mkdir -p "$VIDEOS" "$PRIVATE" "$LIBRARY" "$RUN"/{private,state,cache,lock,pid,ncalrpc}
   chmod 700 "$RUN/private"
   # Samba needs a system account. Thus the test user maps to the current user.
   echo "$(id -un) = $TEST_USER" > "$RUN/users.map"
@@ -55,6 +57,11 @@ start() {
   guest only = yes
 [private]
   path = $PRIVATE
+  read only = no
+  guest ok = no
+  valid users = $(id -un)
+[library]
+  path = $LIBRARY
   read only = no
   guest ok = no
   valid users = $(id -un)

@@ -39,7 +39,9 @@ object PlaybackMachine {
         fun handle(event: Event) {
             when (event) {
                 is Event.Start -> start(event)
-                is Event.Queue -> if (next.intent?.video?.isSameFile(event.video) == true) next = next.copy(queue = event.next)
+                is Event.Queue -> next.intent?.takeIf { it.video.isSameFile(event.video) }?.let {
+                    next = next.copy(queue = event.next, intent = it.copy(video = event.video))
+                }
                 Event.Next -> if (next.phase != Phase.IDLE && next.queue.isNotEmpty()) {
                     record()
                     advance()

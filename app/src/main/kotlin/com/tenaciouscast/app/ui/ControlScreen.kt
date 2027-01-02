@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import com.tenaciouscast.core.PlaybackEvent
 import com.tenaciouscast.core.PlaybackIntent
 import com.tenaciouscast.core.PlaybackState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -68,6 +71,7 @@ fun ControlScreen(playback: Playback, onBack: () -> Unit, onSelectDevice: (Playb
                 Button({ playback.send(PlaybackEvent.Retry) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.try_again)) }
             }
             Buttons(playback, state)
+            Queue(playback, state)
             Device(state, intent, onSelectDevice)
         }
     }
@@ -115,7 +119,7 @@ private fun Buttons(playback: Playback, state: PlaybackState) {
         FilledIconButton(
             {
                 val intent = state.intent
-                if (state.phase == Phase.IDLE && intent != null) playback.start(intent.video, intent.target, state.restartMs)
+                if (state.phase == Phase.IDLE && intent != null) playback.start(intent.video, intent.target)
                 else playback.toggle()
             },
             Modifier.size(72.dp),
@@ -134,25 +138,33 @@ private fun Buttons(playback: Playback, state: PlaybackState) {
         IconButton({ playback.send(PlaybackEvent.SeekBy(10_000)) }, Modifier.size(56.dp), enabled = isActive) {
             Icon(painterResource(R.drawable.forward_10), stringResource(R.string.forward_10), Modifier.size(36.dp))
         }
+        IconButton({ playback.send(PlaybackEvent.Next) }, Modifier.size(56.dp), enabled = state.phase != Phase.IDLE && state.queue.isNotEmpty()) {
+            Icon(painterResource(R.drawable.next), stringResource(R.string.next), Modifier.size(36.dp))
+        }
         IconButton({ playback.send(PlaybackEvent.Stop) }, Modifier.size(56.dp), enabled = state.phase != Phase.IDLE) {
             Icon(painterResource(R.drawable.stop), stringResource(R.string.stop), Modifier.size(36.dp))
         }
     }
 }
 
-/** A video that ended starts again from the beginning. */
-private val PlaybackState.restartMs: Long
-    get() {
-        val position = intent?.positionMs ?: 0
-        val duration = durationMs ?: return position
-        return if (position >= duration - 10_000) 0 else position
+@Composable
+private fun Queue(playback: Playback, state: PlaybackState) {
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth()) {
+        val next = state.queue.firstOrNull()
+        if (next != null && state.phase != Phase.IDLE) Text(stringResource(R.string.next_video, next.title))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.autoplay), Modifier.weight(1f))
+            Switch(state.autoplay, { enabled -> scope.launch { playback.setAutoplay(enabled) } })
+        }
     }
+}
 
 @Composable
 private fun Device(state: PlaybackState, intent: PlaybackIntent, onSelectDevice: (PlaybackIntent) -> Unit) {
     val canChange = state.phase == Phase.IDLE || state.phase == Phase.WAITING
     Column(Modifier.fillMaxWidth()) {
-        OutlinedButton({ onSelectDevice(intent.copy(positionMs = state.restartMs)) }, Modifier.fillMaxWidth(), enabled = canChange) {
+        OutlinedButton({ onSelectDevice(intent) }, Modifier.fillMaxWidth(), enabled = canChange) {
             Icon(painterResource(R.drawable.cast), null)
             Text(intent.target.name, Modifier.padding(start = 12.dp))
         }
@@ -163,7 +175,7 @@ private fun Device(state: PlaybackState, intent: PlaybackIntent, onSelectDevice:
 
 /** Shows the active video below the other screens. */
 @Composable
-fun PlaybackBar(playback: Playback, state: PlaybackState, onOpen: () -> Unit) = Surface(tonalElevation = 3.dp) {
+fun PlaybackBar(playback: Playback, state: PlaybackState, isLast: Boolean, onOpen: () -> Unit) = Surface(tonalElevation = 3.dp) {
     val showsPlay = state.pause != null || state.phase == Phase.WAITING
     ListItem(
         headlineContent = { Text(state.intent?.video?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -179,7 +191,7 @@ fun PlaybackBar(playback: Playback, state: PlaybackState, onOpen: () -> Unit) = 
                 )
             }
         },
-        modifier = Modifier.clickable(onClick = onOpen).navigationBarsPadding(),
+        modifier = Modifier.clickable(onClick = onOpen).then(if (isLast) Modifier.navigationBarsPadding() else Modifier),
     )
 }
 

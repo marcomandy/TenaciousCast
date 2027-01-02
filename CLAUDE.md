@@ -66,17 +66,17 @@ Build and test on the PC. Set `JAVA_HOME` to a JDK 17 or later. Set `sdk.dir` in
 
 Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromecast==14.1.1` in a Python environment there.
 
-- Test shares: `tools/testlab/samba.sh start|stop|restart|status`. `videos` is for guests and read-only. `private` permits writes (user `tester`, password `test-password`).
+- Test shares: `tools/testlab/samba.sh start|stop|restart|status`. `videos` is for guests and read-only. `private` and `library` permit writes (user `tester`, password `test-password`).
 - The `:smb` tests delete all files in the lab folder `private`.
 - Toxiproxy: put the official program at `~/.cache/tenaciouscast-lab/toxiproxy-server`. The `:smb` tests start it.
-- Test videos: `tools/testlab/make-videos.sh short|formats|long|all`
+- Test videos: `tools/testlab/make-videos.sh short|formats|long|library|all`
 - Install: `adb -s <phone> install -r -g app/build/outputs/apk/debug/app-debug.apk` (and `testlab`)
 - Control the app: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.lab.AdbActivity --es action <action> <extras>'`. `AdbActivity` is only in debug builds. It has no screen. Each result goes to the app log.
 
 | Action | Extras | Result |
 | --- | --- | --- |
 | `drive` | `--es host`, `--ei port`, `--es share`, `--es user`, `--es password` | Tests and saves a drive. Do this one time for each test share. |
-| `play` | `--es share videos --es path short.mp4 --es device "<name or IP>" --ei seconds 0` | Plays a video from a saved drive |
+| `play` | `--es share videos --es path short.mp4 --es device "<name or IP>" --ei seconds 0` | Plays a video from a saved drive. Without `seconds`, it starts from the saved position. |
 | `pause`, `resume`, `stop` | | Same as the UI |
 | `seek` | `--ei seconds 300` | Goes to a position |
 | `retry` | | Same as the "Try again" button |
@@ -85,6 +85,13 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 | `add` | `--es host <chromecast>` | Adds a Chromecast by its IP address |
 | `simulate` | `--es gateway AUTO`, `CAST_SDK` or `DIRECT`. `--es off CAST_SDK,MDNS,DIRECT_QUERY,NETWORK_SCAN` | Selects the gateway and disables discovery channels, until the process ends |
 | `connections` | `--ei count 2` | Number of SMB connections for the next video |
+| `next`, `autoplay` | `--ez enabled true` for `autoplay` | Next video of the queue, automatic next video |
+| `writes` | `--es share`, `--ez permitted true` | Permits writes on the drive |
+| `root` | `--es share`, `--es path`, `--es kind SERIES` or `MOVIES` | Adds a library root. Without `kind`, removes it. |
+| `refresh`, `library` | | Scans all roots. Waits for the scans and writes the classification, status and filters to the log. |
+| `mark`, `undo` | `--es share`, `--es path`, `--ez watched true` | Marks a video or all videos below a folder |
+| `correct` | `--es share`, `--es path`, `--es kind SEASON`, `--ei season 2` | Corrects a folder |
+| `progress` | `--es share`, `--es path` | Saved position and resume position |
 | `speed`, `verify` | `--es share`, `--es path` | SMB speed. SHA-256 of the full file through the HTTP server. |
 
 - The app must be open one time before `play`, because the Cast SDK scan starts with the app.

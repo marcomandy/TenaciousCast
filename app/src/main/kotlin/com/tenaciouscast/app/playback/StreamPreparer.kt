@@ -6,6 +6,7 @@ import com.tenaciouscast.core.MediaPreparer
 import com.tenaciouscast.core.PreparedMedia
 import com.tenaciouscast.core.RemoteMedia
 import com.tenaciouscast.core.SourceException
+import com.tenaciouscast.core.VideoFiles
 import com.tenaciouscast.core.VideoRef
 import com.tenaciouscast.server.MediaServer
 import com.tenaciouscast.server.VideoType
@@ -46,8 +47,9 @@ class StreamPreparer(
     override suspend fun prepare(video: VideoRef): PreparedMedia {
         val host = localAddress()?.hostAddress ?: throw SourceException.Unreachable("The phone has no local address")
         val http = server
-        if (video == current && http != null && isHealthy(video)) return prepared(video, http, host)
-        val key = restored ?: key.takeIf { video == current }
+        val isSame = current?.isSameFile(video) == true
+        if (isSame && http != null && isHealthy(video)) return prepared(video, http, host)
+        val key = restored ?: key.takeIf { isSame }
         release()
         restored = key
         val opened = RemoteMedia.open(drives.source(video.driveId), video.path, log, connections).also { media = it }
@@ -72,9 +74,9 @@ class StreamPreparer(
     }
 
     private fun prepared(video: VideoRef, http: MediaServer, host: String) =
-        PreparedMedia(http.url(host, VIDEO_ID), VideoType.mime(video.extension), video.title)
+        PreparedMedia(http.url(host, VIDEO_ID), VideoType.mime(video.extension), video.title, sizeBytes = media?.size ?: 0)
 
-    private val VideoRef.extension get() = title.substringAfterLast('.', "").lowercase()
+    private val VideoRef.extension get() = VideoFiles.extension(path)
 
     override suspend fun release() = withContext(NonCancellable) {
         server?.stop()

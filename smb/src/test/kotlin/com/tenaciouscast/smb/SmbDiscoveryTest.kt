@@ -35,7 +35,7 @@ class SmbDiscoveryTest {
         // Samba does not run its name service. Thus there is no name.
         val found = SmbDiscovery(Lab.log, { listOf("127.0.0.1") }, 1445).search().toList()
         assertEquals(Lab.log.lines.toString(), 1, found.size)
-        assertEquals(listOf("private", "videos"), found.single().shares)
+        assertEquals(listOf("library", "private", "videos"), found.single().shares)
         assertEquals("127.0.0.1", found.single().host)
     }
 
@@ -43,7 +43,7 @@ class SmbDiscoveryTest {
     fun listsSharesWithAPassword() = runBlocking {
         Lab.require()
         val discovery = SmbDiscovery(Lab.log, { emptyList() })
-        assertEquals(listOf("private", "videos"), discovery.shares("127.0.0.1", 1445, "tester", "test-password"))
+        assertEquals(listOf("library", "private", "videos"), discovery.shares("127.0.0.1", 1445, "tester", "test-password"))
         try {
             discovery.shares("127.0.0.1", 1445, "tester", "wrong")
             throw AssertionError("Expected an error")

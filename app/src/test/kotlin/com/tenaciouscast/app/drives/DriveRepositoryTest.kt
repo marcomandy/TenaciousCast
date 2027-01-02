@@ -115,6 +115,21 @@ class DriveRepositoryTest {
     }
 
     @Test
+    fun theConsentStaysOnlyForTheSameShare() = runBlocking {
+        repository.testAndSave(input())
+        val id = repository.drives.first().single().id
+        assertNull(repository.drives.first().single().writes)
+        assertFalse(repository.canWrite(id))
+        repository.setWrites(id, true)
+        repository.testAndSave(input(id, "new"))
+        assertTrue(repository.canWrite(id))
+        repository.testAndSave(DriveInput(id, "192.168.1.2", 445, "other", null))
+        assertNull(repository.drives.first().single().writes)
+        assertFalse(repository.canWrite(id))
+        assertFalse(repository.canWrite("unknown"))
+    }
+
+    @Test
     fun aLostKeyGivesAccessDenied() = runBlocking {
         repository.testAndSave(input())
         key = newKey()

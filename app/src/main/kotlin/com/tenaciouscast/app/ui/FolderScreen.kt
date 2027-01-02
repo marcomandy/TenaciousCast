@@ -30,25 +30,42 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tenaciouscast.app.R
+import com.tenaciouscast.core.FolderKind
+import com.tenaciouscast.core.LibraryRoot
 import com.tenaciouscast.core.RemoteEntry
+import com.tenaciouscast.core.RootKind
 import java.text.DateFormat
 import java.util.Date
+
+/** [root] is the library root that contains the folder of the screen. */
+class LibraryFolder(
+    val root: LibraryRoot?,
+    val isRoot: Boolean,
+    val onAdd: (RootKind) -> Unit,
+    val onCorrect: (LibraryRoot, String, FolderKind, Int?) -> Unit,
+)
 
 @Composable
 fun FolderScreen(
     model: FolderViewModel,
     title: String,
+    library: LibraryFolder,
     onBack: () -> Unit,
     onOpen: (RemoteEntry) -> Unit,
     onPlay: (RemoteEntry) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     var details by remember { mutableStateOf<RemoteEntry?>(null) }
+    var asksRoot by remember { mutableStateOf(false) }
+    var correction by remember { mutableStateOf<RemoteEntry?>(null) }
 
     AppScreen(
         title,
         onBack,
         actions = {
+            if (!library.isRoot) IconButton({ asksRoot = true }) {
+                Icon(painterResource(R.drawable.library_add), stringResource(R.string.library_folder))
+            }
             IconButton(model::load) { Icon(painterResource(R.drawable.refresh), stringResource(R.string.read_again)) }
         },
     ) { padding ->
@@ -67,13 +84,19 @@ fun FolderScreen(
                     Text(stringResource(R.string.empty_folder), Modifier.padding(padding).padding(16.dp))
                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                     items(current.entries, key = { it.path }) { entry ->
-                        Entry(entry, onInfo = { details = entry }) { if (entry.isDirectory) onOpen(entry) else onPlay(entry) }
+                        Entry(entry, library.root != null, onInfo = { if (entry.isDirectory) correction = entry else details = entry }) { if (entry.isDirectory) onOpen(entry) else onPlay(entry) }
                     }
                 }
             }
         }
     }
 
+    if (asksRoot) RootDialog(title, { asksRoot = false }, library.onAdd)
+    correction?.let { entry ->
+        val root = library.root ?: return@let
+        val folder = entry.path.removePrefix(root.key.path).removePrefix("/")
+        CorrectDialog(root, folder, { correction = null }) { kind, season -> library.onCorrect(root, folder, kind, season) }
+    }
     details?.let { entry ->
         AlertDialog(
             onDismissRequest = { details = null },
@@ -88,12 +111,15 @@ fun FolderScreen(
 }
 
 @Composable
-private fun Entry(entry: RemoteEntry, onInfo: () -> Unit, onClick: () -> Unit) = ListItem(
+private fun Entry(entry: RemoteEntry, isInLibrary: Boolean, onInfo: () -> Unit, onClick: () -> Unit) = ListItem(
     headlineContent = { Text(entry.name) },
     supportingContent = if (entry.isDirectory) null else ({ Text(fileSize(entry)) }),
     leadingContent = { Icon(painterResource(if (entry.isDirectory) R.drawable.folder else R.drawable.movie), null) },
-    trailingContent = if (entry.isDirectory) null else ({
-        IconButton(onInfo) { Icon(painterResource(R.drawable.info), stringResource(R.string.details)) }
+    trailingContent = if (entry.isDirectory && !isInLibrary) null else ({
+        IconButton(onInfo) {
+            if (entry.isDirectory) Icon(painterResource(R.drawable.edit), stringResource(R.string.correct))
+            else Icon(painterResource(R.drawable.info), stringResource(R.string.details))
+        }
     }),
     modifier = Modifier.clickable(onClick = onClick),
 )

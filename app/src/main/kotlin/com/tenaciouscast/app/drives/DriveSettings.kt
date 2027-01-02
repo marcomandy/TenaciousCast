@@ -13,7 +13,10 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 
-/** [credentials] is encrypted and in Base64. It is null for guest access. */
+/**
+ * [credentials] is encrypted and in Base64. It is null for guest access.
+ * [writes] is null until the user decides if the app can write its small files on the drive.
+ */
 @Serializable
 data class Drive(
     val id: String,
@@ -21,10 +24,15 @@ data class Drive(
     val port: Int,
     val share: String,
     val credentials: String? = null,
+    val writes: Boolean? = null,
 )
 
 @Serializable
-data class DriveSettings(val drives: List<Drive> = emptyList(), val smb1WarningAccepted: Boolean = false)
+data class DriveSettings(
+    val drives: List<Drive> = emptyList(),
+    val smb1WarningAccepted: Boolean = false,
+    val autoplay: Boolean = true,
+)
 
 /** Starts with no drives if the file is not readable. The user must then add the drives again. */
 fun driveSettingsStore(log: Log, file: () -> File): DataStore<DriveSettings> = DataStoreFactory.create(

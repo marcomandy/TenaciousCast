@@ -62,6 +62,17 @@ class RecoveryDataTest {
     }
 
     @Test
+    fun `the queue and the labels come back`() {
+        val next = listOf(SavedVideo("b.mp4", "Show · S01E02"), SavedVideo("c.mp4", null))
+        store.save(session.copy(label = "Show · S01E01", queue = next, autoplay = false, isLoaded = false))
+        val saved = store.load(2_000)!!.playback()
+        assertEquals("Show · S01E01", saved.intent.video.label)
+        assertEquals(listOf(VideoRef("d", "b.mp4", "Show · S01E02"), VideoRef("d", "c.mp4")), saved.queue)
+        assertFalse(saved.autoplay)
+        assertFalse(saved.isLoaded)
+    }
+
+    @Test
     fun `an old or damaged state has no effect`() {
         store.save(session)
         assertNull(store.load(1_001 + PlaybackStore.MAXIMUM_AGE_MS))

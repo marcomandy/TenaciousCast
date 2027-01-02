@@ -9,15 +9,21 @@ import com.tenaciouscast.app.drives.localAddresses
 import com.tenaciouscast.app.drives.localHosts
 import com.tenaciouscast.cast.CastModule
 import com.tenaciouscast.core.CastTarget
+import com.tenaciouscast.core.LibraryRepository
 import com.tenaciouscast.core.Phase
 import com.tenaciouscast.core.PlaybackController
 import com.tenaciouscast.core.PlaybackEvent
+import com.tenaciouscast.core.PlaybackHistory
 import com.tenaciouscast.core.PlaybackState
+import com.tenaciouscast.core.ProgressRepository
+import com.tenaciouscast.core.SourceException
 import com.tenaciouscast.core.VideoRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -26,8 +32,10 @@ import kotlin.math.abs
 class Playback(
     private val context: Context,
     private val scope: CoroutineScope,
-    drives: DriveRepository,
+    private val drives: DriveRepository,
     private val store: PlaybackStore,
+    private val progress: ProgressRepository,
+    private val library: () -> LibraryRepository,
 ) {
     private val saved = Channel<SavedSession?>(Channel.CONFLATED)
     private var lastSaved: SavedSession? = null
@@ -35,23 +43,45 @@ class Playback(
     private val localAddress = { localAddresses(context).firstOrNull() }
     val cast = CastModule(context, scope, AppLog, localAddress) { localHosts(context) }
     val preparer = StreamPreparer(drives, AppLog, localAddress)
+    private var lastRecord: Job? = null
+    private val history = object : PlaybackHistory {
+        override suspend fun resumeMs(video: VideoRef) = progress.resumeMs(video)
+
+        override fun record(video: VideoRef, positionMs: Long, durationMs: Long?, isFinished: Boolean, sizeBytes: Long) {
+            val previous = lastRecord
+            lastRecord = scope.launch {
+                previous?.join()
+                progress.record(video, positionMs, durationMs, isFinished, sizeBytes)
+            }
+        }
+    }
     private val controller =
-        PlaybackController(scope, cast.gateway, preparer, SystemClock::elapsedRealtime, AppLog, ::onState)
+        PlaybackController(scope, cast.gateway, preparer, SystemClock::elapsedRealtime, AppLog, history, ::onState)
     private var isVisible = false
 
     init {
         scope.launch(Dispatchers.IO) { for (session in saved) if (session == null) store.delete() else store.save(session) }
-        NetworkMonitor(context) { send(PlaybackEvent.Network(it)) }
+        NetworkMonitor(context) {
+            send(PlaybackEvent.Network(it))
+            if (it != null) progress.sync()
+        }
+        scope.launch { drives.autoplay.collect { send(PlaybackEvent.Autoplay(it)) } }
     }
 
     val state: StateFlow<PlaybackState> get() = controller.state
     val positionMs get() = controller.positionMs
     val isIdle get() = state.value.phase == Phase.IDLE
 
-    /** Call this only while the app is visible. Android refuses a service start from the background. */
-    fun start(video: VideoRef, target: CastTarget, positionMs: Long = 0) {
+    /**
+     * Starts the video and its queue. Null [positionMs] means the saved position.
+     * Call this only while the app is visible. Android refuses a service start from the background.
+     */
+    fun start(video: VideoRef, target: CastTarget, positionMs: Long? = null) {
         cast.devices.stopSearch()
-        controller.send(PlaybackEvent.Start(video, target, positionMs))
+        // The library is in memory, unless the process started now.
+        val queue = library().queue(video)
+        controller.send(PlaybackEvent.Start(queue?.first() ?: video, target, positionMs))
+        if (queue != null) setQueue(queue) else scope.launch { findQueue(video) }
         scope.launch { cast.devices.markUsed(target.castId) }
         try {
             context.startForegroundService(Intent(context, PlaybackService::class.java))
@@ -59,6 +89,26 @@ class Playback(
             AppLog.error("Android refused the playback service", e)
             controller.send(PlaybackEvent.Stop)
         }
+    }
+
+    private fun setQueue(queue: List<VideoRef>) = controller.send(PlaybackEvent.Queue(queue.first(), queue.drop(1)))
+
+    private suspend fun findQueue(video: VideoRef) {
+        try {
+            library().roots.first { it != null }
+            val queue = library().queue(video) ?: library().folderQueue(video)
+            if (queue.isNotEmpty()) setQueue(queue)
+        } catch (e: SourceException) {
+            AppLog.error("The folder gave no queue", e)
+        }
+    }
+
+    suspend fun setAutoplay(enabled: Boolean) = drives.setAutoplay(enabled)
+
+    /** Waits until the app tried to write the last position. */
+    suspend fun flush() {
+        lastRecord?.join()
+        progress.flush()
     }
 
     /** Continues the video after a process kill. Returns false if there is no video to continue. */
@@ -100,6 +150,7 @@ class Playback(
         val next = if (state.phase == Phase.IDLE || intent == null) null else SavedSession(
             intent.video.driveId, intent.video.path, intent.target.castId, intent.target.name, position, intent.play,
             state.loadId, state.pause, state.durationMs, preparer.key ?: last?.stream, System.currentTimeMillis(),
+            intent.video.label, state.queue.map { SavedVideo(it.path, it.label) }, state.autoplay, state.isLoaded,
         )
         if (next == null && last == null) return
         // The Chromecast sends a status each 10 s. Fast changes of the position are not useful.

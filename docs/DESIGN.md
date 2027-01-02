@@ -473,6 +473,7 @@ For `Episode 03.mkv`, the app writes `.Episode 03.mkv.progress.json` in the same
 }
 ```
 
+- **Permission:** the app asks one time for each drive before it writes the first file. Without this permission, it writes nothing on the drive, and the positions stay only on the phone. The user can change the decision in Drives. A different address or share needs a new decision.
 - **When to write:** every 30 s during playback. Also immediately at each pause, seek, stop, interruption, device switch and end of video.
 - **Short playback:** the app does not write a position below 30 s if it did not write a position before in this playback. Thus a wrong tap does not change a watched video.
 - **Local first:** each update goes to the phone database first, then to the drive. If the drive does not respond or is read-only, playback continues and the app tries the write again later.
@@ -500,7 +501,7 @@ The queue is in the app, not on the Chromecast. The device gets one video at a t
 - **Error:** after a failed recovery, the queue stops and shows a message. It never skips episodes silently.
 - **End of season:** in a series, go to the next season. Skip season 0. After the last episode, or outside the library, stop.
 
-The user can disable autoplay in settings or on the Control screen.
+The user can disable autoplay on the Control screen.
 
 ## Library of movies and series
 
@@ -562,7 +563,7 @@ Below a series root, the app goes down folder by folder. It applies these rules 
 
 ### Manual corrections
 
-Real names are not consistent. Thus each identified item has a "Correct" menu: this is a series, this is season N, this is a movie, this is a collection, ignore this folder. A correction applies to the folder and its content. The app saves it in the library index on the drive. Thus it applies to all phones.
+Real names are not consistent. Thus each identified item has a "Correct" menu: this is a series, this is season N, this is a movie, this is a collection, this is a category, ignore this folder. The Folders screen has the same menu for each folder in a root, also for folders that the app ignores. A correction applies to the folder and its content. The app saves it in the library index on the drive. Thus it applies to all phones.
 
 ### Watch status
 
@@ -582,17 +583,18 @@ Real names are not consistent. Thus each identified item has a "Correct" menu: t
 - **Targets:** an episode, a season, a full series, a movie, a collection. Each command has an inverse: "mark as not watched".
 - **What it writes:** one progress file for each affected video, with `watched: true` and position 0. "Not watched" sets `watched: false` and position 0. There are no special files for seasons or series. Thus the status stays consistent with the status of each episode.
 - **How it writes:** first to the phone database, then to the drive through a queue. Maximum 4 parallel writes. The UI updates immediately.
-- **Confirmation:** only for a full season or series. The dialog shows the number of episodes. After the action, a message shows "Undo" for 10 s.
+- **Confirmation:** only for a full season, series or collection. The dialog shows the number of videos. After the action, a message shows "Undo" for 10 s.
 
 ### Index and refresh
 
 A scan on SMB1 is slow. Thus the app saves the scan result in an index. It does not scan again until the user taps **Refresh**. There is no automatic refresh: not when the app opens, and not in the background.
 
-- **Index on the drive:** each root folder contains a hidden file `.tenaciouscast-library.json`. It contains the identified tree, the manual corrections and the FFprobe results. A new phone, or a reinstalled app, shows the library from this file only.
-- **Local copy:** the same index is in the phone database. Thus the library opens also when the drive is off.
-- **First scan:** starts when the user adds a root folder. It is a full scan, with visible progress and a maximum of 4 parallel folder reads. The library fills progressively.
+- **Index on the drive:** each root folder contains a hidden file `.tenaciouscast-library.json`. It contains the file list and the manual corrections. From phase 5, it also contains the FFprobe results. The app calculates the tree from the file list. Thus better rules apply without a new scan. A new phone, or a reinstalled app, shows the library from this file immediately.
+- **Permission:** the app writes the index only if the user permits writes on the drive.
+- **Local copy:** the same index is in the phone database, compressed. Thus the library opens also when the drive is off.
+- **First scan:** starts when the user adds a root folder. It is a full scan, with visible progress and a maximum of 4 parallel folder reads. The library fills progressively. If an index is on the drive, the app shows it first. The scan then brings the progress of the other phones.
 - **Refresh:** a button on the Series, Movies and Series detail screens, for the root or for one folder. It reads the file list again and compares size and modification time with the index. It analyzes only new or changed files. It reads a progress file again only if its modification time changed.
-- **During playback:** a refresh runs at reduced speed, so it does not take bandwidth from the video.
+- **During playback:** a refresh reads one folder at a time, with a pause of 250 ms, so it does not take bandwidth from the video.
 - **Progress from other phones:** shows in the library after a refresh. Before playback starts, the app always reads the progress file of that video. Thus the resume position is correct.
 - **Maximum depth:** 8 levels below the root, to prevent link loops.
 
@@ -603,13 +605,14 @@ A scan on SMB1 is slow. Thus the app saves the scan result in an index. It does 
   "updatedAt": "2026-12-24T15:10:00Z",
   "device": "Marco's Pixel",
   "folders": {
-    "Live action/Series Name B": { "kind": "series", "source": "auto" },
-    "Live action/Series Name B/Season 2": { "kind": "season", "season": 2, "source": "manual" }
+    "Live action/Series Name B/Season 2": {
+      "kind": "season", "season": 2, "source": "manual", "updatedAt": "2026-12-24T15:08:00Z"
+    }
   },
   "files": {
     "Live action/Series Name B/Season 2/S02E01.mkv": {
       "size": 1468006400, "mtime": "2026-11-30T20:01:00Z",
-      "season": 2, "episode": 1, "probe": { "container": "matroska", "video": "h264", "audio": ["ac3"] }
+      "probe": { "container": "matroska", "video": "h264", "audio": ["ac3"] }
     }
   }
 }
@@ -621,18 +624,20 @@ The classification rules are in `:core`. Test them with a table of cases: input 
 
 ## Screens
 
+A bar at the bottom opens Home, Series, Movies and Folders. Folders starts with the list of drives.
+
 Daily use goes through Home, Series, Movies and Control. Folders is for content that is not in the library.
 
 | Screen | Content |
 | --- | --- |
-| Home | "Continue watching" with series and movies in progress, then Series and Movies tabs |
+| Home | "Continue watching" with series and movies in progress. Each line starts the next video. |
 | Series | Filters: In progress, Watched, Not started, All. Category filter. For each series: watched episodes of total. |
 | Series detail | Seasons with progress, episodes with status, next episode, "mark as watched" commands |
 | Movies | Filters: In progress, Watched, Not started, All. Collections as expandable groups. |
-| Folders | Free browsing of the drives, also outside the roots |
-| Drives | Saved drives. Search the network for drives. Add, change or remove a drive, with a connection test. Movie and series roots. |
-| Control | Title, position, play/pause, ±10 s, next, Chromecast picker, recovery status in plain words |
-| Settings | Movie and series roots, audio and subtitle language, autoplay, cache size, Dolby audio for each device |
+| Folders | Free browsing of the drives, also outside the roots. Adds a folder to the library. "Correct" menu. |
+| Drives | Saved drives. Search the network for drives. Add, change or remove a drive, with a connection test. Permission for writes. Movie and series roots. |
+| Control | Title, position, play/pause, ±10 s, next video and its title, autoplay, Chromecast picker, recovery status in plain words |
+| Settings | Audio and subtitle language, cache size, Dolby audio for each device |
 | Diagnostics | Permissions and battery optimization, drive speed, Chromecast discovery, uncertain matches, logs |
 
 During recovery, the Control screen tells what occurs, for example "Living room Chromecast does not respond. Next try in 10 s." It does not show dialogs that the user must close.
@@ -646,7 +651,7 @@ Stability is proven by causing failures. Unit tests cover the logic. The test la
 ### Unit and integration tests (PC)
 
 - **State machine:** a `FakeCastGateway` and a fake clock replay each row of the table "Failure or user decision". Include duplicate, late and out-of-order events.
-- **SMB1:** Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). `tools/testlab/samba.sh` runs it as a normal user on port 1445. The share `videos` is read-only for guests. The share `private` needs a test user and a password, and permits writes. Docker is not necessary. Toxiproxy adds latency and drops.
+- **SMB1:** Samba limited to SMB1 (`server min protocol = NT1`, `server max protocol = NT1`). `tools/testlab/samba.sh` runs it as a normal user on port 1445. The share `videos` is read-only for guests. The share `private` needs a test user and a password, and permits writes. The share `library` has the same user and contains the test library. Docker is not necessary. Toxiproxy adds latency and drops.
 - **HTTP server:** byte-by-byte comparison between the source file and random `Range` reads, also above 4 GB.
 - **Compatibility:** a table of cases with saved FFprobe output and the expected action for each profile.
 - **Progress files:** write interrupted at each step, corrupted file, read-only drive.

@@ -1,6 +1,7 @@
 package com.tenaciouscast.app.drives
 
 import androidx.datastore.core.DataStore
+import com.tenaciouscast.core.DriveAccess
 import com.tenaciouscast.core.Log
 import com.tenaciouscast.core.NetworkSource
 import com.tenaciouscast.core.SourceException
@@ -34,12 +35,28 @@ class DriveRepository(
     private val cipher: AesGcmCipher,
     private val log: Log,
     private val connect: (SmbConfig) -> NetworkSource,
-) {
+) : DriveAccess {
     private val sources = mutableMapOf<String, NetworkSource>()
     private val mutex = Mutex()
 
     val drives: Flow<List<Drive>> = store.data.map { it.drives }
     val smb1WarningAccepted: Flow<Boolean> = store.data.map { it.smb1WarningAccepted }
+
+    val autoplay: Flow<Boolean> = store.data.map { it.autoplay }
+
+    suspend fun setAutoplay(enabled: Boolean) {
+        store.updateData { it.copy(autoplay = enabled) }
+    }
+
+    /** The user decides if the app can write progress files and the library index on the drive. */
+    suspend fun setWrites(id: String, permitted: Boolean) {
+        store.updateData { settings ->
+            settings.copy(drives = settings.drives.map { if (it.id == id) it.copy(writes = permitted) else it })
+        }
+        log.info("Writes on the drive: $permitted")
+    }
+
+    override suspend fun canWrite(driveId: String) = drives.first().firstOrNull { it.id == driveId }?.writes == true
 
     suspend fun acceptSmb1Warning() {
         store.updateData { it.copy(smb1WarningAccepted = true) }
@@ -58,9 +75,13 @@ class DriveRepository(
             log.error("Drive connection test failed", health.error)
             return health.error
         }
-        val drive = Drive(id, input.host, input.port, input.share, input.credentials?.let { encrypt(it, id) })
+        val credentials = input.credentials?.let { encrypt(it, id) }
         store.updateData { settings ->
-            val known = settings.drives.any { it.id == id }
+            val old = settings.drives.firstOrNull { it.id == id }
+            val known = old != null
+            // A different share needs a new decision of the user.
+            val writes = old?.writes?.takeIf { old.host == input.host && old.share == input.share }
+            val drive = Drive(id, input.host, input.port, input.share, credentials, writes)
             settings.copy(
                 drives = if (known) settings.drives.map { if (it.id == id) drive else it } else settings.drives + drive,
             )
@@ -80,9 +101,9 @@ class DriveRepository(
     suspend fun drive(id: String): Drive =
         drives.first().firstOrNull { it.id == id } ?: throw SourceException.NotFound("The drive is not saved")
 
-    suspend fun source(id: String): NetworkSource = mutex.withLock {
-        sources[id] ?: drive(id).run { connect(config(id, host, port, share, credentials(this))) }
-            .also { sources[id] = it }
+    override suspend fun source(driveId: String): NetworkSource = mutex.withLock {
+        sources[driveId] ?: drive(driveId).run { connect(config(id, host, port, share, credentials(this))) }
+            .also { sources[driveId] = it }
     }
 
     /** Returns null for guest access. Gives [SourceException.AccessDenied] if the phone lost the key. */

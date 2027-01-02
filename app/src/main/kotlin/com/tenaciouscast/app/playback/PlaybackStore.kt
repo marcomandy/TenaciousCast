@@ -23,6 +23,9 @@ data class StreamKey(val port: Int, val token: String) {
 }
 
 @Serializable
+data class SavedVideo(val path: String, val label: String?)
+
+@Serializable
 data class SavedSession(
     val driveId: String,
     val path: String,
@@ -35,9 +38,15 @@ data class SavedSession(
     val durationMs: Long?,
     val stream: StreamKey?,
     val savedAtMs: Long,
+    val label: String? = null,
+    /** All videos of a queue are on one drive. */
+    val queue: List<SavedVideo> = emptyList(),
+    val autoplay: Boolean = true,
+    val isLoaded: Boolean = true,
 ) {
     fun playback() = SavedPlayback(
-        PlaybackIntent(VideoRef(driveId, path), CastTarget(castId, deviceName), positionMs, play), loadId, pause, durationMs,
+        PlaybackIntent(VideoRef(driveId, path, label), CastTarget(castId, deviceName), positionMs, play), loadId, pause, durationMs,
+        queue.map { VideoRef(driveId, it.path, it.label) }, autoplay, isLoaded,
     )
 }
 

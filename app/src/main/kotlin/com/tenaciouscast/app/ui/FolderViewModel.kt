@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tenaciouscast.app.drives.DriveRepository
 import com.tenaciouscast.core.Log
+import com.tenaciouscast.core.NaturalOrder
 import com.tenaciouscast.core.RemoteEntry
 import com.tenaciouscast.core.Retry
 import com.tenaciouscast.core.SourceException
@@ -52,6 +53,6 @@ class FolderViewModel(
         /** Shows folders first, then videos. Does not show hidden files and other files. */
         fun visible(entries: List<RemoteEntry>) = entries
             .filter { !it.name.startsWith(".") && (it.isDirectory || VideoFiles.isVideo(it.name)) }
-            .sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy(NaturalOrder) { it.name })
     }
 }
