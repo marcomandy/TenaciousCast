@@ -33,7 +33,7 @@ The user approved these changes to the design. `docs/DESIGN.md` contains them.
 ## Findings
 
 1. **The Chromecast continues by itself.** If the URL stays the same, it reads again after an interruption. Thus the app attaches, and the picture does not restart.
-2. **Source of a pause.** The raw `requestId` is not 0 if a Cast sender sent the pause. The app log and `cast-record.py` show it. Other phones on the network can send a pause from their system controls.
+2. **Source of a pause.** The TV remote control gives a pause with the raw `requestId` 1. The Cast SDK of the app gives a large number. Other senders can also use small numbers. Thus the value is a hint, not a proof. Other phones on the network can send a pause from their system controls.
 3. **Service restart.** Android started the service 20 s and 32 s after a kill. After two crashes in a short time, it waits for approximately 30 minutes. Then the user must open the app.
 4. **Cast SDK status.** The SDK does not report a status that did not change. The app must use the reply to each request.
 

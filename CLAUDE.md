@@ -92,7 +92,7 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 - Close the app as a swipe does: find the task with `am stack list`, then `am stack remove <task>`
 - Cast status: `tools/testlab/cast-status.py --host <chromecast> --interval 10 --count 6`
 - Cast event recorder for long tests: `tools/testlab/cast-watch.py --host <chromecast> --hours 2.2`
-- Raw Cast messages, with no URLs or titles: `tools/testlab/cast-record.py --host <chromecast> --hours 2.2`. A `requestId` that is not 0 shows a command from a Cast sender.
+- Raw Cast messages, with no URLs or titles: `tools/testlab/cast-record.py --host <chromecast> --hours 2.2`. The `requestId` is a hint for the source of a command. See "External pause" in `docs/DESIGN.md`.
 - Kill the app as Android does: `adb -s <phone> shell 'run-as com.tenaciouscast.app kill -9 $(pidof com.tenaciouscast.app)'`. Two `am crash` in a short time delay the restart by 30 minutes.
 - Seek test: `tools/testlab/cast-seek.py --host <chromecast> 400 60`
 - TV photo: `PHONE=<phone> tools/testlab/capture.sh <name> <folder>`. Take it only during playback: the idle screen of the Chromecast can show private photos.

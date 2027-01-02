@@ -392,7 +392,7 @@ Each load has an incremental ID in `customData`. The controller discards events 
 
 A TV that goes to standby can look the same as a pause by the user. The standby value of the Chromecast is not sufficient: in phase 0, it was `True` also during normal playback. Thus the app uses only changes, and a time limit.
 
-A pause can also come from a different Android phone on the same network, because Android shows controls for each active Cast session. `tools/testlab/cast-record.py` shows the source: a pause from a Cast sender has a `requestId` that is not 0.
+A pause can also come from a different Android phone on the same network, because Android shows controls for each active Cast session. `tools/testlab/cast-record.py` helps to find the source. In the phase 3 tests, the TV remote control gave the `requestId` 1. The Cast SDK of the app gave a large number. A small number is not proof of the remote control, because other senders can also use it.
 
 - Each pause that the app did not send is an "external pause".
 - It becomes "TV off" if one of these events occurs in the next 2 minutes: the standby or active input state changes, or the connection to the Chromecast ends.
