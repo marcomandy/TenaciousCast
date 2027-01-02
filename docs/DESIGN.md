@@ -368,7 +368,7 @@ stateDiagram-v2
   note right of Idle: a user stop goes to Idle from any state
 ```
 
-From Waiting, the app goes back to Recovering when the user taps "Try again". After a temporary failure, it also does this when Wi-Fi comes back, and one time each minute. Waiting ends after 30 minutes. Thus a TV does not start again by itself some hours later.
+From Waiting, the app goes back to Recovering when the user taps "Try again". After a temporary failure, it also does this when Wi-Fi comes back, and one time each minute. Waiting ends after 30 minutes. Thus a TV does not start again by itself some hours later. If the TV closed a paused video, "Try again" also starts playback, because the user wants to continue.
 
 ### Failure or user decision
 

@@ -502,6 +502,22 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `a retry after the TV closed a paused video starts the video`() = test { c ->
+        playing(c, 90_000)
+        emit { media(PlayerState.PAUSED, 90_000) }
+        advanceTimeBy(121_000)
+        emit { lost() }
+        advanceTimeBy(1_100)
+        emit { noPlayer() }
+        assertEquals(Problem.PlayerClosed, c.now.problem)
+        gateway.calls.clear()
+        c.send(PlaybackEvent.Retry)
+        runCurrent()
+        assertEquals(listOf("connect a JOIN_OR_OPEN"), gateway.calls)
+        assertTrue(c.now.intent!!.play)
+    }
+
+    @Test
     fun `old, duplicate and foreign events have no effect`() = test { c ->
         playing(c)
         val before = c.now

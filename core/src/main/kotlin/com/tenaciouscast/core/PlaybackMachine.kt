@@ -42,7 +42,7 @@ object PlaybackMachine {
                 is Event.SeekTo -> seek(event.positionMs)
                 is Event.SeekBy -> seek(next.positionMs(now) + event.deltaMs)
                 Event.Stop -> if (next.phase != Phase.IDLE) end(EndCause.STOPPED_BY_USER, stopReceiver = true)
-                Event.Retry -> if (next.isInterrupted) recoverNow()
+                Event.Retry -> retry()
                 is Event.Restore -> if (next.phase == Phase.IDLE) restore(event.saved)
                 is Event.Network -> network(event.host)
                 is Event.Prepared -> if (isCurrent(event.requestId)) prepared(event.media)
@@ -81,6 +81,13 @@ object PlaybackMachine {
             )
             if (!saved.intent.play) startTimer(Timer.RELEASE, RELEASE_MS)
             prepare()
+        }
+
+        private fun retry() {
+            // There is no player to join. The user wants to see the video again.
+            val isClosed = next.phase == Phase.WAITING && next.recovery?.isAutomatic == false &&
+                (next.problem == Problem.PlayerClosed || next.problem == Problem.TvOff)
+            if (isClosed) play() else if (next.isInterrupted) recoverNow()
         }
 
         /** The user or the network gives a reason for a new attempt. */

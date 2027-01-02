@@ -118,7 +118,7 @@ internal class SdkCastGateway(
         poll = scope.launch {
             while (true) {
                 delay(POLL_MILLIS)
-                client?.requestStatus()
+                requestStatus()
             }
         }
     }
@@ -138,10 +138,14 @@ internal class SdkCastGateway(
         log.info("The Cast SDK resumed the session")
         suspension?.cancel()
         client?.unregisterCallback(media)
-        client = resumed.remoteMediaClient?.also {
-            it.registerCallback(media)
-            it.requestStatus()
-        }
+        client = resumed.remoteMediaClient?.also { it.registerCallback(media) }
+        requestStatus()
+    }
+
+    /** The SDK does not call [media] if the status did not change. But each reply shows that the Chromecast responds. */
+    private fun requestStatus() {
+        val asked = client ?: return
+        asked.requestStatus().setResultCallback { if (it.status.isSuccess && asked === client) report() }
     }
 
     private fun ended(ended: CastSession, event: String, code: Int) {
