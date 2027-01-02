@@ -1,6 +1,6 @@
 # Phase 3 results
 
-Last update: 2027-01-02. **Status: in progress.** The automatic failure tests passed. The 2-hour runs and the three physical tests are not complete.
+Last update: 2027-01-02. **Status: in progress.** The automatic failure tests passed. A 2-hour video played to the end with the app closed and the screen off, with both gateways. The three physical tests are not complete.
 
 Full report: [phase 3 tests](test-reports/2027-01-02-phase3.md).
 
