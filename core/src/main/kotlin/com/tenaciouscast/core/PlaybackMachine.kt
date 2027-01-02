@@ -75,7 +75,7 @@ object PlaybackMachine {
             next = PlaybackState(
                 requestId = next.requestId, connectionId = next.connectionId, loadId = saved.loadId,
                 timerSerial = next.timerSerial, host = next.host, intent = saved.intent, pause = saved.pause,
-                durationMs = saved.durationMs, hadPlayer = true, progressAtMs = now,
+                durationMs = saved.durationMs, hadPlayer = true, hasProgress = true,
                 lostAtMs = now.takeIf { saved.intent.play }, problem = Problem.ProcessKilled,
                 recovery = Recovery(now),
             )
@@ -159,12 +159,12 @@ object PlaybackMachine {
         private fun load() {
             val intent = next.intent ?: return
             val media = next.media ?: return
-            // Before the first progress, the start position is exact.
-            val isReload = next.recovery != null && next.progressAtMs != null
+            // Without progress after the last load, the position already contains the step back.
+            val isReload = next.recovery != null && next.hasProgress
             val start = if (isReload) (intent.positionMs - BACK_MS).coerceAtLeast(0) else intent.positionMs
             setIntent(positionMs = start)
             next = next.copy(
-                phase = Phase.LOADING, hadPlayer = true, loadId = next.loadId + 1, player = null, seenPositionMs = null, heardAtMs = now,
+                phase = Phase.LOADING, hadPlayer = true, hasProgress = false, loadId = next.loadId + 1, player = null, seenPositionMs = null, heardAtMs = now,
                 expectedPlay = true.takeIf { intent.play }, expectedUntilMs = now + LOAD_LIMIT_MS,
                 // The first status can have the position 0.
                 seekUntilMs = now + LOAD_LIMIT_MS,
@@ -332,7 +332,7 @@ object PlaybackMachine {
         }
 
         private fun progress(positionMs: Long) {
-            next = next.copy(progressAtMs = now)
+            next = next.copy(hasProgress = true)
             if (positionMs > next.failedPositionMs + SAME_POSITION_MS) next = next.copy(failures = 0)
             recovered()
             watch()
@@ -355,7 +355,8 @@ object PlaybackMachine {
             when {
                 now - next.heardAtMs >= SILENCE_MS -> fail(Problem.ConnectionLost)
                 isSlow && now - next.watchedAtMs < SLOW_LIMIT_MS -> startTimer(Timer.STALL, SLOW_CHECK_MS)
-                else -> playerFailed(Problem.Stalled)
+                // A slow network gives the same signs as a file fault.
+                else -> playerFailed(Problem.Stalled, isFileFault = next.player != PlayerState.BUFFERING)
             }
         }
 
@@ -410,7 +411,12 @@ object PlaybackMachine {
         private fun isPossibleTvOff() = next.pause == PauseCause.TV_OFF ||
             (next.pause == PauseCause.EXTERNAL && now - next.pausedAtMs <= TV_OFF_WINDOW_MS)
 
-        private fun playerFailed(problem: Problem = Problem.PlaybackFailed, keepConnection: Boolean = true) {
+        private fun playerFailed(
+            problem: Problem = Problem.PlaybackFailed,
+            keepConnection: Boolean = true,
+            isFileFault: Boolean = true,
+        ) {
+            if (!isFileFault) return fail(problem, needsReload = true, keepConnection)
             val position = next.positionMs(now)
             val isSame = next.failures > 0 && abs(position - next.failedPositionMs) <= SAME_POSITION_MS
             next = next.copy(
@@ -481,7 +487,7 @@ object PlaybackMachine {
             when (timer) {
                 Timer.RETRY -> if (next.isInterrupted) prepare()
                 Timer.CONNECT_LIMIT -> if (next.phase == Phase.CONNECTING) fail(Problem.ConnectionFailed)
-                Timer.LOAD_LIMIT -> if (next.phase == Phase.LOADING) playerFailed(keepConnection = false)
+                Timer.LOAD_LIMIT -> if (next.phase == Phase.LOADING) playerFailed(keepConnection = false, isFileFault = false)
                 Timer.STALL -> stalled(dataIdleMs)
                 // After an interruption, the video can still play. Do not close the player.
                 Timer.RELEASE -> end(EndCause.TIMEOUT, stopReceiver = next.phase == Phase.ACTIVE)

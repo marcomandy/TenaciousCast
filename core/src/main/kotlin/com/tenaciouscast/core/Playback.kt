@@ -67,9 +67,10 @@ data class PlaybackState(
     val recovery: Recovery? = null,
     /** Our player was open on the TV for this video. */
     val hadPlayer: Boolean = false,
-    /** The last position that the Chromecast sent, and the time of its last change. */
+    /** The last position that the Chromecast sent. */
     val seenPositionMs: Long? = null,
-    val progressAtMs: Long? = null,
+    /** The video advanced after the last load. */
+    val hasProgress: Boolean = false,
     val heardAtMs: Long = 0,
     /** The start of the stall check. */
     val watchedAtMs: Long = 0,

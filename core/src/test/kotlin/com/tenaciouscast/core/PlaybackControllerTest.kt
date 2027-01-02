@@ -474,6 +474,41 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `each new load without progress keeps the same start position`() = test { c ->
+        moving(c, 30_000)
+        emit { media(PlayerState.IDLE, 31_000, IdleReason.ERROR) }
+        repeat(2) {
+            advanceTimeBy(5_100)
+            // The player shows the start position, but it does not advance.
+            emit { media(PlayerState.PLAYING, 26_000) }
+            emit { media(PlayerState.BUFFERING, 26_000) }
+            emit { lost() }
+            advanceTimeBy(5_100)
+            emit { connected() }
+        }
+        assertEquals(List(3) { "load 26000 true" }, gateway.calls.filter { it.startsWith("load") })
+    }
+
+    @Test
+    fun `a slow network never stops the automatic attempts`() = test { c ->
+        moving(c, 30_000)
+        preparer.dataIdleMs = 15_000
+        emit { media(PlayerState.BUFFERING, 31_000) }
+        repeat(5) {
+            advanceTimeBy(10_000)
+            emit { media(PlayerState.BUFFERING, 31_000) }
+            advanceTimeBy(10_100)
+            assertEquals(Problem.Stalled, c.now.problem)
+            assertTrue(c.now.recovery!!.isAutomatic)
+            advanceTimeBy(10_100)
+            emit { media(PlayerState.BUFFERING, 26_000) }
+        }
+        // The player does not accept the video in 45 s.
+        repeat(4) { advanceTimeBy(60_000); emit { connected() } }
+        assertTrue(c.now.recovery!!.isAutomatic)
+    }
+
+    @Test
     fun `a saved playback attaches after a process kill`() = test { c ->
         c.send(PlaybackEvent.Restore(SavedPlayback(PlaybackIntent(video, tv, 90_000, play = true), 7, null, 600_000)))
         runCurrent()

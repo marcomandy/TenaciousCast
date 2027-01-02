@@ -415,12 +415,12 @@ The app controls the recovery. It does not change the address of the video: the 
 | Nothing, or the idle screen | Load the video again | Go to Waiting. Do not open the player. |
 | A different app, or a video of a different sender | Stop. Do not take control back. | Stop |
 
-- **Position:** a reload starts 5 s before the last valid position.
+- **Position:** a reload starts 5 s before the last valid position. If the video did not advance after that load, the next reload uses the same start position.
 - **Reload is always necessary** after an error of the player, a stall, or a new phone address.
 - **Delays:** try again after 1, 2 and 5 s, then every 10 s, for a maximum of 10 minutes. Then go to Waiting. A longer delay does not permit recovery in 30 s.
 - **First start:** the same sequence applies to a failure before playback starts. In this case, the app can replace a different app on the TV.
 - **Permanent errors:** a missing file or a refused password goes to Waiting immediately, with no automatic attempt.
-- **Same position:** if the player fails three times at the same position while the drive responds, the file is the problem. Go to Waiting with no automatic attempt. Phase 5 adds the next action by cost, for example from direct to remux, and remembers the result for that model.
+- **Same position:** if the player reports three errors at the same position while the drive responds, the file is the problem. A stall during buffering does not count, because a slow network looks the same. Go to Waiting with no automatic attempt. Phase 5 adds the next action by cost, for example from direct to remux, and remembers the result for that model.
 - **End during an interruption:** if the video must be complete by now and the player has no video, it ended. Do not load it again.
 
 ### Stall
