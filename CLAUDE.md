@@ -79,6 +79,8 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 | `play` | `--es share videos --es path short.mp4 --es device "<name or IP>" --ei seconds 0` | Plays a video from a saved drive |
 | `pause`, `resume`, `stop` | | Same as the UI |
 | `seek` | `--ei seconds 300` | Goes to a position |
+| `retry` | | Same as the "Try again" button |
+| `network` | `--es host 10.0.0.9` | Simulates a change of the phone IP address |
 | `search`, `devices` | | Searches for Chromecasts with the network scan. Writes the registry to the log. |
 | `add` | `--es host <chromecast>` | Adds a Chromecast by its IP address |
 | `simulate` | `--es gateway AUTO`, `CAST_SDK` or `DIRECT`. `--es off CAST_SDK,MDNS,DIRECT_QUERY,NETWORK_SCAN` | Selects the gateway and disables discovery channels, until the process ends |
@@ -90,6 +92,8 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 - Close the app as a swipe does: find the task with `am stack list`, then `am stack remove <task>`
 - Cast status: `tools/testlab/cast-status.py --host <chromecast> --interval 10 --count 6`
 - Cast event recorder for long tests: `tools/testlab/cast-watch.py --host <chromecast> --hours 2.2`
+- Raw Cast messages, with no URLs or titles: `tools/testlab/cast-record.py --host <chromecast> --hours 2.2`. A `requestId` that is not 0 shows a command from a Cast sender.
+- Kill the app as Android does: `adb -s <phone> shell 'run-as com.tenaciouscast.app kill -9 $(pidof com.tenaciouscast.app)'`. Two `am crash` in a short time delay the restart by 30 minutes.
 - Seek test: `tools/testlab/cast-seek.py --host <chromecast> 400 60`
 - TV photo: `PHONE=<phone> tools/testlab/capture.sh <name> <folder>`. Take it only during playback: the idle screen of the Chromecast can show private photos.
 - App log: `adb -s <phone> pull /sdcard/Android/data/com.tenaciouscast.app/files/app.log`

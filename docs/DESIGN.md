@@ -434,6 +434,7 @@ The position must advance. If it does not change for 20 s during playback, the a
 
 - During playback, the app saves the intent, the load ID, the pause cause, the port and the token. It saves the position every 10 s. The token is encrypted in the same way as the drive passwords.
 - After a kill, Android starts the service again (`START_STICKY`). The service restores this data and starts the recovery sequence. If the data is older than 30 minutes, it deletes the data and stops.
+- Android usually starts the service again in less than 1 minute. After two crashes in a short time, it waits for approximately 30 minutes. Then the user must open the app.
 - A user stop, or the end of the video, deletes the data.
 
 ### Chromecast switch
@@ -719,7 +720,7 @@ Phase 0 decides if the project is possible. It is throwaway code with a minimal 
 | 0. Technical spikes | jcifs on SMB1, minimal HTTP server, playback on the Chromecast, screen off, FFmpeg speed, discovery and connection by IP, test lab scripts | An MP4 larger than 4 GB plays for 2 hours with the phone locked. Results are in `docs/FASE0.md`. |
 | 1. Foundation | Modules, `NetworkSource`, `:smb`, `:server`, Drives and Folders screens, drive discovery | Tests pass on Samba SMB1 and on `Range` reads. Results are in `docs/FASE1.md`. |
 | 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker, all discovery channels, `DirectCastGateway` | A compatible file plays to the end with the app closed. Results are in `docs/FASE2.md`. |
-| 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab |
+| 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab, and a 2-hour video plays to the end with the app closed. Results are in `docs/FASE3.md`. |
 | 4. Progress, queue and library | Progress files, movie and series library with filters and "mark as watched", "Continue watching", next episode | Test library gets the expected classification. Filters and "mark as watched" are correct. A series with 2 seasons plays in order. The position stays after reinstall. |
 | 5. Transcoding | Analysis, profiles of all models, FFmpeg, cache, preparation of the next video | A folder with mixed formats plays with no user action, on an H.264-only model and on a 4K model |
 | 6. Chromecast switch | Switch sequence, fallback on error, move from Google Home | 20 consecutive switches pass, also between models with different formats |
