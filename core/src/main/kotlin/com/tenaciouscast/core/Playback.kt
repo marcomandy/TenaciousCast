@@ -39,7 +39,15 @@ sealed interface Problem {
 data class PlaybackIntent(val video: VideoRef, val target: CastTarget, val positionMs: Long, val play: Boolean)
 
 /** The data that permits a recovery after a process kill. */
-data class SavedPlayback(val intent: PlaybackIntent, val loadId: Int, val pause: PauseCause?, val durationMs: Long?)
+data class SavedPlayback(
+    val intent: PlaybackIntent,
+    val loadId: Int,
+    val pause: PauseCause?,
+    val durationMs: Long?,
+    val queue: List<VideoRef> = emptyList(),
+    val autoplay: Boolean = true,
+    val isLoaded: Boolean = true,
+)
 
 /** [needsReload] means that the player on the TV cannot continue. If not, the app attaches to it. */
 data class Recovery(
@@ -57,6 +65,19 @@ enum class Timer { RETRY, CONNECT_LIMIT, LOAD_LIMIT, STALL, RELEASE }
 data class PlaybackState(
     val phase: Phase = Phase.IDLE,
     val intent: PlaybackIntent? = null,
+    /** The videos after the current one. */
+    val queue: List<VideoRef> = emptyList(),
+    /** At the end of a video, the next one starts. */
+    val autoplay: Boolean = true,
+    /** The start position is not known. The preparation reads it. */
+    val needsPosition: Boolean = false,
+    /** The app loaded this video. False means that [loadId] is the ID of an older video. */
+    val isLoaded: Boolean = false,
+    /** The start position of the last load. */
+    val startMs: Long = 0,
+    /** The video advanced, or the user selected a position. Before this, the app records no position. */
+    val hasPosition: Boolean = false,
+    val recordedAtMs: Long? = null,
     val media: PreparedMedia? = null,
     val requestId: Int = 0,
     val connectionId: Int = 0,
@@ -65,7 +86,7 @@ data class PlaybackState(
     val connected: Boolean = false,
     /** Not null from a failure to the next progress of the video. */
     val recovery: Recovery? = null,
-    /** Our player was open on the TV for this video. */
+    /** Our player was open on the TV during this playback. */
     val hadPlayer: Boolean = false,
     /** The last position that the Chromecast sent. */
     val seenPositionMs: Long? = null,
@@ -106,7 +127,17 @@ data class PlaybackState(
 }
 
 sealed interface PlaybackEvent {
-    data class Start(val video: VideoRef, val target: CastTarget, val positionMs: Long = 0) : PlaybackEvent
+    /** Null [positionMs] means the saved position. */
+    data class Start(val video: VideoRef, val target: CastTarget, val positionMs: Long? = null) : PlaybackEvent
+
+    /** The videos after [video]. Has no effect if a different video plays now. */
+    data class Queue(val video: VideoRef, val next: List<VideoRef>) : PlaybackEvent {
+        override fun toString() = "Queue(${next.size})"
+    }
+
+    /** Starts the next video of the queue. */
+    data object Next : PlaybackEvent
+    data class Autoplay(val enabled: Boolean) : PlaybackEvent
     data object Play : PlaybackEvent
     data object Pause : PlaybackEvent
     data class SeekTo(val positionMs: Long) : PlaybackEvent
@@ -122,7 +153,8 @@ sealed interface PlaybackEvent {
     /** The phone has a new address, or no address. */
     data class Network(val host: String?) : PlaybackEvent
 
-    data class Prepared(val requestId: Int, val media: PreparedMedia) : PlaybackEvent
+    /** [positionMs] is the saved position, if the command asked for it. */
+    data class Prepared(val requestId: Int, val media: PreparedMedia, val positionMs: Long? = null) : PlaybackEvent
     data class PreparationFailed(val requestId: Int, val error: SourceException) : PlaybackEvent
     data class Cast(val event: CastEvent) : PlaybackEvent
 
@@ -131,8 +163,13 @@ sealed interface PlaybackEvent {
 }
 
 sealed interface PlaybackCommand {
-    data class Prepare(val requestId: Int, val video: VideoRef) : PlaybackCommand
+    data class Prepare(val requestId: Int, val video: VideoRef, val needsPosition: Boolean) : PlaybackCommand
     data object Release : PlaybackCommand
+
+    /** Saves the position in the history. */
+    data class Record(
+        val video: VideoRef, val positionMs: Long, val durationMs: Long?, val isFinished: Boolean, val sizeBytes: Long,
+    ) : PlaybackCommand
     data class Connect(val connectionId: Int, val target: CastTarget, val mode: ConnectMode) : PlaybackCommand
     data class Disconnect(val stopReceiver: Boolean) : PlaybackCommand
     data class Load(val loadId: Int, val media: PreparedMedia, val startMs: Long, val autoplay: Boolean) :

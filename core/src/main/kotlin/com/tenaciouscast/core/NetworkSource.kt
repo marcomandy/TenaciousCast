@@ -31,7 +31,13 @@ interface NetworkSource {
     /** Each reader has its own connection. */
     suspend fun open(path: String): RandomAccessReader
 
-    /** Accepts only the paths that [AppFiles] permits. */
+    /**
+     * Reads a file that [writeSmallFile] wrote. Uses the temporary file if a write stopped before its end.
+     * Accepts only the paths that [AppFiles] permits.
+     */
+    suspend fun readSmallFile(path: String): ByteArray
+
+    /** Accepts only the paths that [AppFiles] permits. Do not write the same file two times in parallel. */
     suspend fun writeSmallFile(path: String, bytes: ByteArray)
 
     suspend fun close()

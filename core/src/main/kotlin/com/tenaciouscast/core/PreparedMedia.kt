@@ -2,9 +2,11 @@ package com.tenaciouscast.core
 
 import java.net.URI
 
-/** One video on a saved drive. */
-data class VideoRef(val driveId: String, val path: String) {
-    val title get() = RemotePath.name(path)
+/** One video on a saved drive. The library gives a [label], for example with the series name. */
+data class VideoRef(val driveId: String, val path: String, val label: String? = null) {
+    val title get() = label ?: RemotePath.name(path)
+
+    fun isSameFile(other: VideoRef) = driveId == other.driveId && path == other.path
 }
 
 /** A WebVTT track that the HTTP server can send. */
@@ -19,11 +21,21 @@ data class PreparedMedia(
     val contentType: String,
     val title: String,
     val textTracks: List<TextTrack> = emptyList(),
+    /** The size of the source video. */
+    val sizeBytes: Long = 0,
 ) {
     val host: String? get() = URI(url).host
 
     /** The URL contains the token. Thus a log must not show it. */
     override fun toString() = "PreparedMedia($contentType, textTracks=${textTracks.size})"
+}
+
+/** The saved positions. The functions have no errors: playback does not depend on them. */
+interface PlaybackHistory {
+    suspend fun resumeMs(video: VideoRef): Long
+
+    /** Returns immediately. */
+    fun record(video: VideoRef, positionMs: Long, durationMs: Long?, isFinished: Boolean, sizeBytes: Long)
 }
 
 interface MediaPreparer {

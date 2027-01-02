@@ -7,7 +7,7 @@ import com.tenaciouscast.core.Log
 import com.tenaciouscast.core.RemoteEntry
 import com.tenaciouscast.core.Retry
 import com.tenaciouscast.core.SourceException
-import com.tenaciouscast.server.VideoType
+import com.tenaciouscast.core.VideoFiles
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -51,7 +51,7 @@ class FolderViewModel(
     companion object {
         /** Shows folders first, then videos. Does not show hidden files and other files. */
         fun visible(entries: List<RemoteEntry>) = entries
-            .filter { !it.name.startsWith(".") && (it.isDirectory || VideoType.isVideo(it.name)) }
+            .filter { !it.name.startsWith(".") && (it.isDirectory || VideoFiles.isVideo(it.name)) }
             .sortedWith(compareByDescending<RemoteEntry> { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 }

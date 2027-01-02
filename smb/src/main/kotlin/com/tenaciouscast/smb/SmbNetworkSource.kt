@@ -19,9 +19,12 @@ import jcifs.smb.SmbRandomAccessFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.Properties
 
 /** A share on an SMB1 drive. */
@@ -29,9 +32,17 @@ class SmbNetworkSource(private val config: SmbConfig, private val log: Log) : Ne
     override val id get() = config.id
     override val capabilities = Capabilities(canWrite = true, canReplaceOnRename = false)
 
-    /** Lists, status requests and writes use one connection. */
-    private val shared = SmbConnection(config, log)
-    private val mutex = Mutex()
+    /** Playback and recovery use this connection. Thus a slow list or write does not delay them. */
+    private val control = Lane()
+
+    /** Lists and small files. Each request takes one free lane. */
+    private val lanes = List(PARALLEL_REQUESTS) { Lane() }
+    private val free = Channel<Lane>(PARALLEL_REQUESTS).apply { lanes.forEach { trySend(it) } }
+
+    private inner class Lane {
+        val connection = SmbConnection(config, log)
+        val mutex = Mutex()
+    }
 
     override suspend fun check(): SourceHealth = try {
         request { it.file("").run { if (!exists()) throw SourceException.NotFound("The share does not exist") } }
@@ -42,7 +53,7 @@ class SmbNetworkSource(private val config: SmbConfig, private val log: Log) : Ne
 
     override suspend fun list(path: String): List<RemoteEntry> {
         RemotePath.requireValid(path)
-        return request { connection ->
+        return work { connection ->
             val entries = connection.file(path, folder = true).listFiles().map { it.entry(path) }
             // jcifs gives an empty list for a folder that does not exist.
             if (entries.isEmpty() && !connection.file(path).exists()) {
@@ -84,33 +95,77 @@ class SmbNetworkSource(private val config: SmbConfig, private val log: Log) : Ne
         return reader
     }
 
-    override suspend fun writeSmallFile(path: String, bytes: ByteArray) {
+    override suspend fun readSmallFile(path: String): ByteArray {
         AppFiles.requirePermitted(path)
-        request(writes = true) { connection ->
-            val main = connection.file(path)
-            val temporary = connection.file("$path.tmp")
-            // Only the temporary file exists after an interrupted write. Do not lose this copy.
-            if (!main.exists() && temporary.exists()) temporary.renameTo(main)
-            connection.file("$path.tmp").openOutputStream(false).use { it.write(bytes) }
-            // SMB1 does not replace a file reliably when it renames.
-            connection.file(path).run { if (exists()) delete() }
-            connection.file("$path.tmp").renameTo(connection.file(path))
+        return work { connection ->
+            // A different phone can replace the file now. Thus the main file gets a second try.
+            listOf(path, path + AppFiles.TEMPORARY_END, path).firstNotNullOfOrNull { read(connection.file(it)) }
+                ?: throw SourceException.NotFound("The file does not exist")
         }
     }
 
-    override suspend fun close() = withContext(NonCancellable + Dispatchers.IO) { mutex.withLock { shared.close() } }
+    /** Returns null if the file does not exist. */
+    private fun read(file: SmbFile): ByteArray? = try {
+        file.openInputStream(SmbConstants.DEFAULT_SHARING).use { it.readNBytesCompat(AppFiles.MAXIMUM_BYTES + 1) }
+    } catch (e: Exception) {
+        SmbErrors.convert(e).let { if (it is SourceException.NotFound) null else throw it }
+    }?.also { if (it.size > AppFiles.MAXIMUM_BYTES) throw SourceException.Other("The file is too large") }
 
-    private suspend fun <T> request(writes: Boolean = false, block: (SmbConnection) -> T): T =
+    /** `InputStream.readNBytes` needs Android 13. */
+    private fun InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(32 * 1024)
+        while (output.size() < limit) {
+            val count = read(buffer, 0, minOf(buffer.size, limit - output.size()))
+            if (count < 0) break
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
+    override suspend fun writeSmallFile(path: String, bytes: ByteArray) {
+        AppFiles.requirePermitted(path)
+        val temporaryPath = path + AppFiles.TEMPORARY_END
+        work(writes = true) { connection ->
+            val main = connection.file(path)
+            val temporary = connection.file(temporaryPath)
+            // Only the temporary file exists after an interrupted write. Do not lose this copy.
+            if (!main.exists() && temporary.exists()) temporary.renameTo(main)
+            connection.file(temporaryPath).openOutputStream(false).use { it.write(bytes) }
+            // SMB1 does not replace a file reliably when it renames.
+            connection.file(path).run { if (exists()) delete() }
+            connection.file(temporaryPath).renameTo(connection.file(path))
+        }
+    }
+
+    override suspend fun close() = withContext(NonCancellable + Dispatchers.IO) {
+        (lanes + control).forEach { lane -> lane.mutex.withLock { lane.connection.close() } }
+    }
+
+    private suspend fun <T> work(writes: Boolean = false, block: (SmbConnection) -> T): T {
+        val lane = free.receive()
+        try {
+            return request(lane, writes, block)
+        } finally {
+            free.trySend(lane)
+        }
+    }
+
+    private suspend fun <T> request(lane: Lane = control, writes: Boolean = false, block: (SmbConnection) -> T): T =
         withContext(Dispatchers.IO) {
-            mutex.withLock {
+            lane.mutex.withLock {
                 try {
-                    convertErrors(writes) { block(shared) }
+                    convertErrors(writes) { block(lane.connection) }
                 } catch (e: SourceException) {
-                    if (e.isTemporary) shared.close()
+                    if (e.isTemporary) lane.connection.close()
                     throw e
                 }
             }
         }
+
+    private companion object {
+        const val PARALLEL_REQUESTS = 4
+    }
 }
 
 /** The caller must use `Dispatchers.IO`. */

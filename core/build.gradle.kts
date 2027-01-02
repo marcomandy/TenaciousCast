@@ -2,6 +2,7 @@ plugins {
     `java-library`
     `java-test-fixtures`
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 java {
@@ -15,6 +16,7 @@ kotlin {
 
 dependencies {
     api(libs.coroutines.core)
+    implementation(libs.serialization.json)
     testFixturesApi(libs.junit)
     testFixturesApi(libs.coroutines.test)
 }

@@ -143,6 +143,39 @@ abstract class NetworkSourceContract {
     }
 
     @Test
+    fun readsASmallFile() = runBlocking {
+        val path = "folder/${AppFiles.progress("Città 1.mkv")}"
+        putFolder("folder")
+        assertFails<SourceException.NotFound> { source.readSmallFile(path) }
+        assertFails<SourceException.NotFound> { source.readSmallFile("missing/${AppFiles.LIBRARY}") }
+        source.writeSmallFile(path, pattern(0, 200_000))
+        assertArrayEquals(pattern(0, 200_000), source.readSmallFile(path))
+        assertFails<SourceException.Other> { source.readSmallFile("folder/video.mkv") }
+        assertEquals(setOf(AppFiles.progress("Città 1.mkv")), fileNames("folder"))
+    }
+
+    @Test
+    fun readsTheTemporaryFileAfterAnInterruptedWrite() = runBlocking {
+        val path = AppFiles.progress("a.mkv")
+        putFile("$path.tmp", "complete copy".toByteArray())
+        assertEquals("complete copy", String(source.readSmallFile(path)))
+        putFile(path, "main".toByteArray())
+        assertEquals("main", String(source.readSmallFile(path)))
+    }
+
+    @Test
+    fun writesManyFilesInParallel() = runBlocking {
+        putFolder("folder")
+        List(4) { worker ->
+            async {
+                repeat(10) { source.writeSmallFile("folder/${AppFiles.progress("$worker-$it.mkv")}", "$worker-$it".toByteArray()) }
+            }
+        }.awaitAll()
+        assertEquals(40, fileNames("folder").size)
+        assertEquals("3-9", String(source.readSmallFile("folder/${AppFiles.progress("3-9.mkv")}")))
+    }
+
+    @Test
     fun refusesToWriteOtherFiles() {
         putFile("video.mkv", pattern(0, 10))
         for (name in listOf("video.mkv", ".video.mkv", "video.mkv.progress.json", ".tenaciouscast-library.json.tmp", "")) {

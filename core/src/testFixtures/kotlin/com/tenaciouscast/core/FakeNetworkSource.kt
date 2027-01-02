@@ -1,18 +1,24 @@
 package com.tenaciouscast.core
 
 import kotlinx.coroutines.delay
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 
 /** Keeps files in memory. [onRead] and [onOpen] can throw an error or make a delay. */
 class FakeNetworkSource(override val id: String = "fake") : NetworkSource {
     override val capabilities = Capabilities(canWrite = true, canReplaceOnRename = true)
-    private val files = sortedMapOf<String, ByteArray>()
-    private val folders = mutableSetOf("")
+    private val files = Collections.synchronizedSortedMap(sortedMapOf<String, ByteArray>())
+    private val times = Collections.synchronizedMap(mutableMapOf<String, Long>())
+    private val folders = Collections.synchronizedSet(mutableSetOf(""))
     val openReaders = AtomicInteger()
     var maximumOpenReaders = 0
     var onRead: suspend (offset: Long) -> Unit = {}
     var onOpen: suspend () -> Unit = {}
+    var onList: suspend (path: String) -> Unit = {}
+    var onReadSmall: suspend (path: String) -> Unit = {}
+    var onWrite: suspend (path: String) -> Unit = {}
+    private var time = 0L
 
     fun putFolder(path: String) {
         var folder = path
@@ -22,6 +28,13 @@ class FakeNetworkSource(override val id: String = "fake") : NetworkSource {
     fun put(path: String, bytes: ByteArray) {
         putFolder(RemotePath.parent(path))
         files[path] = bytes
+        times[path] = ++time
+    }
+
+    fun text(path: String) = files[path]?.decodeToString()
+
+    fun remove(path: String) {
+        files.remove(path)
     }
 
     fun readDelay(duration: Duration) {
@@ -32,6 +45,7 @@ class FakeNetworkSource(override val id: String = "fake") : NetworkSource {
 
     override suspend fun list(path: String): List<RemoteEntry> {
         RemotePath.requireValid(path)
+        onList(path)
         if (path !in folders) throw SourceException.NotFound("No folder")
         return (folders - "" + files.keys).filter { RemotePath.parent(it) == path }.map { entry(it) }
     }
@@ -41,7 +55,7 @@ class FakeNetworkSource(override val id: String = "fake") : NetworkSource {
     private fun entry(path: String): RemoteEntry {
         val bytes = files[path]
         if (bytes == null && path !in folders) throw SourceException.NotFound("No file")
-        return RemoteEntry(RemotePath.name(path), path, bytes == null, bytes?.size?.toLong() ?: 0, 0)
+        return RemoteEntry(RemotePath.name(path), path, bytes == null, bytes?.size?.toLong() ?: 0, times[path] ?: 0)
     }
 
     override suspend fun open(path: String): RandomAccessReader {
@@ -65,7 +79,17 @@ class FakeNetworkSource(override val id: String = "fake") : NetworkSource {
         }
     }
 
-    override suspend fun writeSmallFile(path: String, bytes: ByteArray) = put(AppFiles.requirePermitted(path), bytes)
+    override suspend fun readSmallFile(path: String): ByteArray {
+        AppFiles.requirePermitted(path)
+        onReadSmall(path)
+        return files[path] ?: files[path + AppFiles.TEMPORARY_END] ?: throw SourceException.NotFound("No file")
+    }
+
+    override suspend fun writeSmallFile(path: String, bytes: ByteArray) {
+        AppFiles.requirePermitted(path)
+        onWrite(path)
+        put(path, bytes)
+    }
 
     override suspend fun close() = Unit
 }

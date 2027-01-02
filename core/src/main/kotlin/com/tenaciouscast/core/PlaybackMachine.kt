@@ -25,6 +25,8 @@ object PlaybackMachine {
     const val BACK_MS = 5_000L
     const val SAME_POSITION_MS = 30_000L
     const val MAXIMUM_FAILURES = 3
+    const val RECORD_MS = 30_000L
+    const val EARLY_END_MS = 30_000L
 
     fun step(state: PlaybackState, event: Event, nowMs: Long): Step = Change(state, nowMs).run {
         handle(event)
@@ -37,6 +39,12 @@ object PlaybackMachine {
         fun handle(event: Event) {
             when (event) {
                 is Event.Start -> start(event)
+                is Event.Queue -> if (next.intent?.video?.isSameFile(event.video) == true) next = next.copy(queue = event.next)
+                Event.Next -> if (next.phase != Phase.IDLE && next.queue.isNotEmpty()) {
+                    record()
+                    advance()
+                }
+                is Event.Autoplay -> next = next.copy(autoplay = event.enabled)
                 Event.Play -> play()
                 Event.Pause -> pause()
                 is Event.SeekTo -> seek(event.positionMs)
@@ -45,7 +53,7 @@ object PlaybackMachine {
                 Event.Retry -> retry()
                 is Event.Restore -> if (next.phase == Phase.IDLE) restore(event.saved)
                 is Event.Network -> network(event.host)
-                is Event.Prepared -> if (isCurrent(event.requestId)) prepared(event.media)
+                is Event.Prepared -> if (isCurrent(event.requestId)) prepared(event.media, event.positionMs)
                 is Event.PreparationFailed -> if (isCurrent(event.requestId)) sourceFailed(event.error)
                 is Event.Cast -> if (event.event.connectionId == next.connectionId) cast(event.event)
                 is Event.TimerEnded -> if (next.timers[event.timer] == event.serial) timer(event.timer, event.dataIdleMs)
@@ -55,6 +63,7 @@ object PlaybackMachine {
         private fun isCurrent(requestId: Int) = next.phase == Phase.PREPARING && requestId == next.requestId
 
         private fun start(event: Event.Start) {
+            if (next.phase != Phase.IDLE) record()
             val sameDevice = next.connected && next.intent?.target?.castId == event.target.castId
             if (!sameDevice && next.phase != Phase.IDLE) commands += Command.Disconnect(stopReceiver = true)
             next = PlaybackState(
@@ -66,9 +75,39 @@ object PlaybackMachine {
                 tv = next.tv.takeIf { sameDevice },
                 timerSerial = next.timerSerial,
                 host = next.host,
-                intent = PlaybackIntent(event.video, event.target, event.positionMs, play = true),
+                autoplay = next.autoplay,
+                needsPosition = event.positionMs == null,
+                intent = PlaybackIntent(event.video, event.target, event.positionMs ?: 0, play = true),
             )
             prepare()
+        }
+
+        /** Starts the next video of the queue on the same connection. */
+        private fun advance() {
+            val intent = next.intent ?: return
+            next = PlaybackState(
+                requestId = next.requestId, loadId = next.loadId, connectionId = next.connectionId,
+                connected = next.connected, tv = next.tv, timerSerial = next.timerSerial, host = next.host,
+                hadPlayer = next.hadPlayer, autoplay = next.autoplay, queue = next.queue.drop(1),
+                needsPosition = true, heardAtMs = now,
+                intent = intent.copy(video = next.queue.first(), positionMs = 0, play = true),
+            )
+            prepare()
+        }
+
+        private fun finished() {
+            record(isFinished = true)
+            if (next.autoplay && next.queue.isNotEmpty()) advance() else end(EndCause.FINISHED, stopReceiver = true)
+        }
+
+        /** A very short playback does not replace the saved position. */
+        private fun record(isFinished: Boolean = false) {
+            val intent = next.intent ?: return
+            val position = next.positionMs(now)
+            val isShort = next.recordedAtMs == null && position < Progress.MINIMUM_MS
+            if (!isFinished && (!next.hasPosition || isShort)) return
+            next = next.copy(recordedAtMs = now)
+            commands += Command.Record(intent.video, position, next.durationMs, isFinished, next.media?.sizeBytes ?: 0)
         }
 
         private fun restore(saved: SavedPlayback) {
@@ -76,6 +115,8 @@ object PlaybackMachine {
                 requestId = next.requestId, connectionId = next.connectionId, loadId = saved.loadId,
                 timerSerial = next.timerSerial, host = next.host, intent = saved.intent, pause = saved.pause,
                 durationMs = saved.durationMs, hadPlayer = true, hasProgress = true,
+                queue = saved.queue, autoplay = saved.autoplay, isLoaded = saved.isLoaded, needsPosition = !saved.isLoaded,
+                hasPosition = saved.isLoaded,
                 lostAtMs = now.takeIf { saved.intent.play }, problem = Problem.ProcessKilled,
                 recovery = Recovery(now),
             )
@@ -135,11 +176,12 @@ object PlaybackMachine {
         private fun prepare() {
             val intent = next.intent ?: return
             next = next.copy(phase = Phase.PREPARING, requestId = next.requestId + 1)
-            commands += Command.Prepare(next.requestId, intent.video)
+            commands += Command.Prepare(next.requestId, intent.video, next.needsPosition)
         }
 
-        private fun prepared(media: PreparedMedia) {
-            next = next.copy(media = media)
+        private fun prepared(media: PreparedMedia, positionMs: Long?) {
+            if (next.needsPosition && positionMs != null) setIntent(positionMs = positionMs)
+            next = next.copy(media = media, needsPosition = next.needsPosition && positionMs == null)
             if (next.connected) load() else connect()
         }
 
@@ -160,11 +202,11 @@ object PlaybackMachine {
             val intent = next.intent ?: return
             val media = next.media ?: return
             // Without progress after the last load, the position already contains the step back.
-            val isReload = next.recovery != null && next.hasProgress
+            val isReload = next.recovery != null && next.hasProgress && next.isLoaded
             val start = if (isReload) (intent.positionMs - BACK_MS).coerceAtLeast(0) else intent.positionMs
             setIntent(positionMs = start)
             next = next.copy(
-                phase = Phase.LOADING, hadPlayer = true, hasProgress = false, loadId = next.loadId + 1, player = null, seenPositionMs = null, heardAtMs = now,
+                phase = Phase.LOADING, hadPlayer = true, isLoaded = true, startMs = start, hasProgress = false, loadId = next.loadId + 1, player = null, seenPositionMs = null, heardAtMs = now,
                 expectedPlay = true.takeIf { intent.play }, expectedUntilMs = now + LOAD_LIMIT_MS,
                 // The first status can have the position 0.
                 seekUntilMs = now + LOAD_LIMIT_MS,
@@ -199,6 +241,7 @@ object PlaybackMachine {
             if (next.phase == Phase.IDLE || next.phase == Phase.WAITING || next.pause != null) return
             setIntent(play = false, positionMs = next.positionMs(now))
             next = next.copy(pause = PauseCause.USER, pausedAtMs = now)
+            record()
             startTimer(Timer.RELEASE, RELEASE_MS)
             stopTimer(Timer.STALL)
             // During the preparation, the load gets this value. During the load, the first status sends the command.
@@ -219,7 +262,8 @@ object PlaybackMachine {
             if (next.phase != Phase.ACTIVE) return
             val target = positionMs.coerceIn(0, next.durationMs ?: Long.MAX_VALUE)
             setIntent(positionMs = target)
-            next = next.copy(positionAtMs = now, seekUntilMs = now + SEEK_MS)
+            next = next.copy(positionAtMs = now, seekUntilMs = now + SEEK_MS, hasPosition = true)
+            record()
             commands += Command.Seek(target)
             watch()
         }
@@ -234,7 +278,7 @@ object PlaybackMachine {
             when (event) {
                 is CastEvent.Connected -> if (next.phase == Phase.CONNECTING) connected(event.loadId)
                 is CastEvent.Disconnected -> disconnected(event)
-                is CastEvent.Media -> if (event.loadId == next.loadId) media(event)
+                is CastEvent.Media -> if (event.loadId == next.loadId && next.isLoaded) media(event)
                 is CastEvent.LoadFailed ->
                     if (event.loadId == next.loadId && (next.phase == Phase.LOADING || next.phase == Phase.ACTIVE)) playerFailed()
                 is CastEvent.TvState -> tv(event)
@@ -242,12 +286,12 @@ object PlaybackMachine {
         }
 
         private fun connected(loadId: Int?) {
-            val couldEnd = next.hadPlayer && loadId == null && next.recovery?.needsReload == false
+            val couldEnd = next.hadPlayer && next.isLoaded && loadId == null && next.recovery?.needsReload == false
             next = next.copy(connected = true, hadPlayer = true)
             stopTimer(Timer.CONNECT_LIMIT)
             when {
-                loadId != null && loadId == next.loadId && next.recovery?.needsReload == false -> attach()
-                couldEnd && isCompleteByNow() -> end(EndCause.FINISHED, stopReceiver = true)
+                loadId != null && loadId == next.loadId && next.isLoaded && next.recovery?.needsReload == false -> attach()
+                couldEnd && isCompleteByNow() -> finished()
                 else -> load()
             }
         }
@@ -272,7 +316,8 @@ object PlaybackMachine {
 
         private fun disconnected(event: CastEvent.Disconnected) {
             next = next.copy(connected = false)
-            val isJoin = next.hadPlayer && next.recovery != null
+            // Without a recovery, this is the time between two videos.
+            val isJoin = next.hadPlayer && (next.recovery != null || !next.isLoaded)
             when {
                 event.reason == DisconnectReason.NO_PLAYER && next.recovery?.isStopPossible == true ->
                     end(EndCause.STOPPED_ON_TV, stopReceiver = false)
@@ -332,7 +377,8 @@ object PlaybackMachine {
         }
 
         private fun progress(positionMs: Long) {
-            next = next.copy(hasProgress = true)
+            next = next.copy(hasProgress = true, hasPosition = true)
+            if (now - (next.recordedAtMs ?: (now - RECORD_MS)) >= RECORD_MS) record()
             if (positionMs > next.failedPositionMs + SAME_POSITION_MS) next = next.copy(failures = 0)
             recovered()
             watch()
@@ -381,6 +427,7 @@ object PlaybackMachine {
                 watch()
             } else {
                 next = next.copy(pause = PauseCause.EXTERNAL, pausedAtMs = now)
+                record()
                 stopTimer(Timer.STALL)
                 startTimer(Timer.RELEASE, RELEASE_MS)
             }
@@ -388,7 +435,16 @@ object PlaybackMachine {
 
         private fun idle(event: CastEvent.Media, isRecovering: Boolean) {
             when (event.idleReason) {
-                IdleReason.FINISHED -> end(EndCause.FINISHED, stopReceiver = true)
+                IdleReason.FINISHED -> when {
+                    // The file is shorter than the saved position.
+                    next.startMs > (event.durationMs ?: next.durationMs ?: Long.MAX_VALUE) -> {
+                        setIntent(positionMs = 0)
+                        next = next.copy(hasProgress = false)
+                        load()
+                    }
+                    isEarlyEnd(event) -> if (!isRecovering) playerFailed()
+                    else -> finished()
+                }
                 IdleReason.CANCELED -> end(EndCause.STOPPED_ON_TV, stopReceiver = false)
                 // The ID is the current one. Thus a different sender loaded a video.
                 IdleReason.INTERRUPTED -> end(EndCause.STOPPED_ON_TV, stopReceiver = false)
@@ -396,6 +452,14 @@ object PlaybackMachine {
                 // The player is idle for a short time before it starts.
                 null -> Unit
             }
+        }
+
+        /** A broken stream can also look like the end of the video. The queue must not skip the rest. */
+        private fun isEarlyEnd(event: CastEvent.Media): Boolean {
+            val duration = event.durationMs ?: next.durationMs ?: return false
+            val lostMs = next.lostAtMs?.let { now - it } ?: 0
+            val position = maxOf(event.positionMs, next.positionMs(now) + lostMs)
+            return duration - position > EARLY_END_MS && !Progress.isComplete(position, duration)
         }
 
         private fun tv(event: CastEvent.TvState) {
@@ -447,6 +511,7 @@ object PlaybackMachine {
                 ),
                 timers = next.timers.filterKeys { it == Timer.RELEASE },
             )
+            if (wasMoving) record()
             if (!keepConnection) disconnect()
             when {
                 isPermanent -> wait(problem, isAutomatic = false)
@@ -471,6 +536,7 @@ object PlaybackMachine {
         }
 
         private fun end(cause: EndCause, stopReceiver: Boolean) {
+            if (cause != EndCause.FINISHED) record()
             commands += Command.Disconnect(stopReceiver)
             commands += Command.Release
             next = PlaybackState(
@@ -478,7 +544,7 @@ object PlaybackMachine {
                 timerSerial = next.timerSerial, end = cause, host = next.host,
                 // The UI shows the last video.
                 intent = next.intent?.copy(positionMs = next.positionMs(now), play = false),
-                durationMs = next.durationMs,
+                durationMs = next.durationMs, autoplay = next.autoplay, queue = next.queue,
             )
         }
 

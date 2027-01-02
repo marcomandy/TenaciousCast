@@ -117,6 +117,7 @@ interface NetworkSource {
     suspend fun list(path: String): List<RemoteEntry>
     suspend fun stat(path: String): RemoteEntry
     suspend fun open(path: String): RandomAccessReader   // readAt(offset, buffer), close()
+    suspend fun readSmallFile(path: String): ByteArray
     suspend fun writeSmallFile(path: String, bytes: ByteArray)
     fun close()
 }
@@ -128,6 +129,8 @@ interface NetworkSource {
 - Each `open` uses its own connection. Thus two readers of the same file can read in parallel.
 - Read-ahead and retries are above the interface. Thus they apply to all sources.
 - `writeSmallFile` hides how each protocol replaces a file. It refuses each name that is not `.<video>.progress.json` or `.tenaciouscast-library.json`. Thus an error in the app cannot replace a video.
+- `readSmallFile` accepts the same names. If the main file is missing, it reads the `.tmp` file of an interrupted write.
+- Lists and small files use up to 4 connections of their own. Thus a slow write does not delay the recovery checks.
 - One test suite checks all implementations. In the first version, do not write code for other protocols.
 - If a source is read-only (for example DLNA), keep progress only in the phone database.
 
@@ -378,6 +381,7 @@ The app must tell the two cases apart. An app that restarts a video that the use
 | --- | --- | --- |
 | Pause that the app did not send | User decision, or the TV went off | Set the intent to "pause". See "External pause". |
 | `IDLE` with reason `FINISHED` | End of video | Mark as watched. Play the next video. |
+| `FINISHED` more than 30 s before the end, and before 95% | Failure: the stream is not complete | Recover. Do not mark as watched. |
 | `IDLE` with reason `CANCELED` | User decision | Save the position. Go to Idle. |
 | `IDLE` with reason `INTERRUPTED` | New load | Ignore it if the app sent the load. Otherwise go to Idle. |
 | A different app starts on the Chromecast | User decision | Save the position. Do not take control back. |
@@ -433,7 +437,7 @@ The position must advance. If it does not change for 20 s during playback, the a
 
 ### Process kill
 
-- During playback, the app saves the intent, the load ID, the pause cause, the port and the token. It saves the position every 10 s. The token is encrypted in the same way as the drive passwords.
+- During playback, the app saves the intent, the load ID, the pause cause, the queue, the port and the token. It saves the position every 10 s. The token is encrypted in the same way as the drive passwords.
 - After a kill, Android starts the service again (`START_STICKY`). The service restores this data and starts the recovery sequence. If the data is older than 30 minutes, it deletes the data and stops.
 - Android usually starts the service again in less than 1 minute. After two crashes in a short time, it waits for approximately 30 minutes. Then the user must open the app.
 - A user stop, or the end of the video, deletes the data.
@@ -469,12 +473,13 @@ For `Episode 03.mkv`, the app writes `.Episode 03.mkv.progress.json` in the same
 }
 ```
 
-- **When to write:** every 30 s during playback. Also immediately at each pause, seek, stop, device switch and end of video.
+- **When to write:** every 30 s during playback. Also immediately at each pause, seek, stop, interruption, device switch and end of video.
+- **Short playback:** the app does not write a position below 30 s if it did not write a position before in this playback. Thus a wrong tap does not change a watched video.
 - **Local first:** each update goes to the phone database first, then to the drive. If the drive does not respond or is read-only, playback continues and the app tries the write again later.
 - **Watched:** the video ended, or the position is more than 95%. A watched video starts again from the beginning.
-- **Resume:** 5 s before the saved position. Below 30 s, start from the beginning.
+- **Resume:** 5 s before the saved position. Below 30 s, start from the beginning. The app waits for the file on the drive for a maximum of 5 s. Then it uses the value of the phone.
 - **Conflicts:** the most recent `updatedAt` wins.
-- **Changed file:** if `sizeBytes` is different, use the position only if it is within the new duration.
+- **Changed file:** the app uses the position only if it is within the new duration. If not, the video starts from the beginning.
 - **Unreadable file:** ignore it, write a log entry and replace it at the next write. It must never block playback.
 
 On SMB1, a rename does not reliably replace an existing file. If only the `.tmp` file exists, first rename it to the main file. Then use this sequence: write `.Episode 03.mkv.progress.json.tmp`, delete the old file, rename the new file. When you read, if the main file is missing, try the `.tmp` file. Use the same sequence for the library index.
@@ -487,8 +492,10 @@ The queue is in the app, not on the Chromecast. The device gets one video at a t
 
 - **Content:** in a library series, the episodes in season and episode order from the selected file. In a collection, the movies in order. Elsewhere, the videos of the folder from the selected file.
 - **Order:** natural order, thus `Episode 2` comes before `Episode 10`. If all names contain `S01E02` or `1x02`, sort by season and episode.
-- **Exclusions:** hidden files, `.part` files, and videos with `sample` or `trailer` in the name.
-- **Transition:** at the end of an episode, the next one starts. It starts from its saved position, or from the beginning if it is watched.
+- **Exclusions:** hidden files, `.part` files, and videos with the word `sample` or `trailer` in the name. A name with an episode number stays in the queue.
+- **Next:** the user can start the next video at any time. The app saves the position of the current video.
+- **Process kill:** the queue is part of the saved playback state.
+- **Transition:** at the end of an episode, the next one starts on the same connection. It starts from its saved position, or from the beginning if it is watched.
 - **Not ready yet:** the notification shows the transcode progress. Playback starts when the transcode ends.
 - **Error:** after a failed recovery, the queue stops and shows a message. It never skips episodes silently.
 - **End of season:** in a series, go to the next season. Skip season 0. After the last episode, or outside the library, stop.
@@ -530,12 +537,16 @@ Real folder names can be in Italian. The rules accept Italian and English names.
 Below a series root, the app goes down folder by folder. It applies these rules in this order:
 
 1. **Season:** a folder with a season name: `Season 02`, `Stagione 2`, `Serie 2`, `S02`, `Stag. 2`. `Specials`, `Speciali` and `Extra` become season 0.
-2. **Series:** the first folder, going down, that contains videos or season folders. All content below it belongs to the series.
-3. **Category:** a folder above the series with no videos and no seasons, for example `Animation` or `Live action`. It becomes a filter, not a series.
+2. **Series:** the first folder, going down, that contains season folders or videos. If it contains videos and folders that are not seasons, at least one video must have an episode number. All content below it belongs to the series.
+3. **Category:** all other folders above the series, for example `Animation` or `Live action`. It becomes a filter, not a series. A video directly in a category is a series with one episode.
 
-- Videos directly in the series folder: season 1, unless the names show a different season (for example `S03E05`).
+- Videos directly in the series folder: the season in the name (for example `S03E05`). Without a season in the name: season 0 if there are season folders, or else season 1.
+- In a season folder, the folder is stronger than the season in the name. Sort by the season in the name first. Thus a pilot `S00E01` plays before `S01E01`.
 - A subfolder in a series with no season name: next season in natural order. The app marks it as an uncertain match.
 - Episode number, in order of preference: `S01E02`, `1x02`, `Episode 2` / `Episodio 2` / `Ep 02`, `E02`, first separate number in the name, natural order.
+- Years, resolutions, codecs and numbers in the series name are not episode numbers.
+- An episode with no number gets the first free number of its season. The app marks it as an uncertain match.
+- Two files with the same season and episode number are two versions of one episode. The queue plays one version, if possible not HEVC. All versions have the same status.
 - A file `S01E01-E02` counts as one episode.
 - Ignore folders and files named `sample`, `trailer`, `featurettes`, `extras`, `contenuti speciali`.
 - The series name is its folder name. Remove dots, underscores and tags such as `1080p`, `x264`, `BluRay`.
@@ -543,10 +554,11 @@ Below a series root, the app goes down folder by folder. It applies these rules 
 ### Identify movies
 
 - **Movie:** each video below the movies root.
+- **Category:** a folder with a known name (`Animation`, `Documentaries`, `Live action` and similar, also in Italian), or a folder that contains a collection. It must be directly below the root or below a different category. It becomes a filter.
 - **Movie folder:** a folder with one video (subtitles not counted). The title is the folder name.
-- **Collection:** a folder with more than one movie, or with movie folders. Sort by year in parentheses, then by number in the name, then natural order. Collections can contain collections.
-- **Multi-part movie:** `CD1`/`CD2` or `Part 1`/`Part 2` (`Parte 1`/`Parte 2`) in the same folder are one movie. They play in sequence.
-- A year in parentheses, for example `(1999)`, shows next to the title. It is not part of the title.
+- **Collection:** a folder with more than one movie, or with movie folders. Sort by year if all movies have a year. If not, use the natural order. Collections can contain collections, but not categories.
+- **Multi-part movie:** `CD1`/`CD2` in the same folder are one movie. `Part 1`/`Part 2` (`Parte 1`/`Parte 2`) are one movie only if the folder has no other video. They play in sequence.
+- A year shows next to the title. It is not part of the title. Accepted forms: `(1999)`, `[1999]`, and `.1999.` before a tag such as `720p`.
 
 ### Manual corrections
 
@@ -556,7 +568,7 @@ Real names are not consistent. Thus each identified item has a "Correct" menu: t
 
 | Item | Not started | In progress | Watched |
 | --- | --- | --- | --- |
-| Episode or movie | No saved progress | Saved progress, not watched | `watched: true` |
+| Episode or movie | No saved position, or a position below 30 s | Saved position, not watched | `watched: true` |
 | Season | No episode started | At least one episode started or watched, not all watched | All episodes watched |
 | Series | No episode started | At least one episode started or watched, not all watched | All episodes watched |
 | Collection | No movie started | At least one movie started or watched, not all watched | All movies watched |

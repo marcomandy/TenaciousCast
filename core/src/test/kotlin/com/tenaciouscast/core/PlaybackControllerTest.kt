@@ -33,6 +33,11 @@ class PlaybackControllerTest {
         }
     }
 
+    private object NoHistory : PlaybackHistory {
+        override suspend fun resumeMs(video: VideoRef) = 0L
+        override fun record(video: VideoRef, positionMs: Long, durationMs: Long?, isFinished: Boolean, sizeBytes: Long) = Unit
+    }
+
     private val gateway = FakeCastGateway()
     private val preparer = FakePreparer()
     private val log = ListLog()
@@ -40,7 +45,7 @@ class PlaybackControllerTest {
     private val tv = CastTarget("a", "TV A")
 
     private fun test(block: suspend TestScope.(PlaybackController) -> Unit) = runTest {
-        block(PlaybackController(backgroundScope, gateway, preparer, { testScheduler.currentTime }, log))
+        block(PlaybackController(backgroundScope, gateway, preparer, { testScheduler.currentTime }, log, NoHistory))
     }
 
     private fun TestScope.playing(controller: PlaybackController, positionMs: Long = 0) {
@@ -607,8 +612,8 @@ class PlaybackControllerTest {
         emit { media(PlayerState.IDLE, idle = IdleReason.ERROR, load = null) }
         emit { connected() }
         assertEquals(before, c.now)
-        emit { media(PlayerState.IDLE, idle = IdleReason.FINISHED) }
-        emit { media(PlayerState.IDLE, idle = IdleReason.FINISHED) }
+        emit { media(PlayerState.IDLE, 600_000, idle = IdleReason.FINISHED) }
+        emit { media(PlayerState.IDLE, 600_000, idle = IdleReason.FINISHED) }
         emit { media(PlayerState.PLAYING) }
         emit { lost() }
         assertEquals(EndCause.FINISHED, c.now.end)

@@ -19,9 +19,16 @@ object RemotePath {
 /** The only files that the app writes to a network drive. */
 object AppFiles {
     const val LIBRARY = ".tenaciouscast-library.json"
+    const val TEMPORARY_END = ".tmp"
+    const val MAXIMUM_BYTES = 16 * 1024 * 1024
     private const val PROGRESS_END = ".progress.json"
 
     fun progress(videoName: String) = ".$videoName$PROGRESS_END"
+
+    /** Gives the video name for a progress file, also for its temporary copy. */
+    fun videoOf(name: String): String? = name.removeSuffix(TEMPORARY_END)
+        .takeIf { it.startsWith(".") && it.endsWith(PROGRESS_END) && it.length > PROGRESS_END.length + 1 }
+        ?.removePrefix(".")?.removeSuffix(PROGRESS_END)
 
     fun isPermitted(name: String) =
         name == LIBRARY || (name.startsWith(".") && name.endsWith(PROGRESS_END) && name.length > PROGRESS_END.length + 1)

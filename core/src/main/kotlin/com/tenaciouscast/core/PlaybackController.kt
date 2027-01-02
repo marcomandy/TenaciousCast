@@ -18,6 +18,7 @@ class PlaybackController(
     private val preparer: MediaPreparer,
     private val clock: () -> Long,
     private val log: Log,
+    private val history: PlaybackHistory,
     private val onState: (PlaybackState) -> Unit = {},
 ) {
     private val mutableState = MutableStateFlow(PlaybackState())
@@ -70,6 +71,8 @@ class PlaybackController(
         when (command) {
             is PlaybackCommand.Prepare -> replaceMedia { prepare(command) }
             PlaybackCommand.Release -> replaceMedia { preparer.release() }
+            is PlaybackCommand.Record ->
+                history.record(command.video, command.positionMs, command.durationMs, command.isFinished, command.sizeBytes)
             is PlaybackCommand.Connect -> gateway.connect(command.connectionId, command.target, command.mode)
             is PlaybackCommand.Disconnect -> gateway.disconnect(command.stopReceiver)
             is PlaybackCommand.Load -> gateway.load(command.loadId, command.media, command.startMs, command.autoplay)
@@ -98,7 +101,8 @@ class PlaybackController(
 
     private suspend fun prepare(command: PlaybackCommand.Prepare) {
         val event = try {
-            PlaybackEvent.Prepared(command.requestId, preparer.prepare(command.video))
+            val media = preparer.prepare(command.video)
+            PlaybackEvent.Prepared(command.requestId, media, if (command.needsPosition) history.resumeMs(command.video) else null)
         } catch (e: SourceException) {
             PlaybackEvent.PreparationFailed(command.requestId, e)
         }
