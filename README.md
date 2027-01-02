@@ -2,7 +2,7 @@
 
 TenaciousCast is an Android app that casts videos from an SMB1 network drive to a Chromecast. Its primary goal is stability: when you start a video, it plays to the end with no action on the phone.
 
-> **Status:** in development. The app can save drives, browse folders and play a compatible video on a Chromecast. It continues playback after network, drive and process failures. It does not save the watched position yet. See [`docs/DESIGN.md`](docs/DESIGN.md).
+> **Status:** in development. The app can save drives, browse folders and play a compatible video on a Chromecast. It continues playback after network, drive and process failures. It saves the watched position, plays the next episode and shows a library of movies and series. It does not convert files that are not compatible yet. See [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Why
 
