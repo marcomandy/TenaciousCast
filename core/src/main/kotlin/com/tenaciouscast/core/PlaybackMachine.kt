@@ -148,6 +148,7 @@ object PlaybackMachine {
             next = next.copy(phase = Phase.CONNECTING, connectionId = next.connectionId + 1, connected = false, tv = null)
             val mode = when {
                 !next.hadPlayer -> ConnectMode.NEW
+                next.recovery?.isStopPossible == true -> ConnectMode.JOIN
                 intent.play -> ConnectMode.JOIN_OR_OPEN
                 else -> ConnectMode.JOIN
             }
@@ -273,21 +274,28 @@ object PlaybackMachine {
             next = next.copy(connected = false)
             val isJoin = next.hadPlayer && next.recovery != null
             when {
+                event.reason == DisconnectReason.NO_PLAYER && next.recovery?.isStopPossible == true ->
+                    end(EndCause.STOPPED_ON_TV, stopReceiver = false)
                 event.reason == DisconnectReason.NO_PLAYER ->
                     wait(if (next.pause == PauseCause.TV_OFF) Problem.TvOff else Problem.PlayerClosed, isAutomatic = false)
                 event.reason == DisconnectReason.CLOSED && (next.phase == Phase.LOADING || next.phase == Phase.ACTIVE || isJoin) ->
                     end(EndCause.STOPPED_ON_TV, stopReceiver = false)
                 next.phase == Phase.CONNECTING -> fail(Problem.ConnectionFailed)
-                next.phase == Phase.LOADING -> fail(Problem.ConnectionLost)
+                next.phase == Phase.LOADING -> connectionLost(event.reason)
                 next.phase == Phase.ACTIVE -> if (isPossibleTvOff()) {
                     next = next.copy(pause = PauseCause.TV_OFF)
                     fail(Problem.TvOff)
                 } else {
-                    fail(Problem.ConnectionLost)
+                    connectionLost(event.reason)
                 }
                 // The next connection starts after the preparation.
                 else -> Unit
             }
+        }
+
+        private fun connectionLost(reason: DisconnectReason) {
+            fail(Problem.ConnectionLost)
+            next = next.copy(recovery = next.recovery?.copy(isStopPossible = reason == DisconnectReason.UNCLEAR))
         }
 
         private fun media(event: CastEvent.Media) {
@@ -427,7 +435,10 @@ object PlaybackMachine {
             next = next.copy(
                 phase = Phase.RECOVERING, problem = problem, player = null,
                 expectedPlay = command, expectedUntilMs = Long.MAX_VALUE, lostAtMs = if (wasMoving) now else next.lostAtMs,
-                recovery = old.copy(attempts = old.attempts + 1, needsReload = old.needsReload || needsReload),
+                // A failed attempt shows that the network is the cause.
+                recovery = old.copy(
+                    attempts = old.attempts + 1, needsReload = old.needsReload || needsReload, isStopPossible = false,
+                ),
                 timers = next.timers.filterKeys { it == Timer.RELEASE },
             )
             if (!keepConnection) disconnect()

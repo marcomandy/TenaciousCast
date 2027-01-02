@@ -137,7 +137,6 @@ internal class SdkCastGateway(
         if (!isActive || resumed !== session) return
         log.info("The Cast SDK resumed the session")
         suspension?.cancel()
-        suspension = null
         client?.unregisterCallback(media)
         client = resumed.remoteMediaClient?.also { it.registerCallback(media) }
         requestStatus()
@@ -152,7 +151,7 @@ internal class SdkCastGateway(
     private fun ended(ended: CastSession, event: String, code: Int) {
         if (!isActive || ended !== session) return
         val reason = cast?.getCastReasonCodeForCastStatusCode(code)
-        end(disconnectReason(reason, isSuspended = suspension?.isActive == true), "Session $event: code=$code reason=$reason")
+        end(disconnectReason(reason), "Session $event: code=$code reason=$reason")
     }
 
     private fun end(reason: DisconnectReason, detail: String) {
@@ -254,11 +253,11 @@ internal class SdkCastGateway(
 }
 
 /**
- * The Google Home app and a different Cast app give the first two reasons. All others are failures.
- * When the phone loses the network, the SDK suspends the session and then reports that casting stopped.
+ * Only the Chromecast can report that the player does not run.
+ * The SDK also reports "casting stopped" when the phone loses the network, sometimes with no suspension before it.
  */
-internal fun disconnectReason(castReason: Int?, isSuspended: Boolean = false) = when (castReason) {
+internal fun disconnectReason(castReason: Int?) = when (castReason) {
     CastReasonCodes.RECEIVER_APP_NOT_RUNNING -> DisconnectReason.CLOSED
-    CastReasonCodes.CASTING_STOPPED -> if (isSuspended) DisconnectReason.LOST else DisconnectReason.CLOSED
+    CastReasonCodes.CASTING_STOPPED -> DisconnectReason.UNCLEAR
     else -> DisconnectReason.LOST
 }

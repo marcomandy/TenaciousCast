@@ -47,6 +47,9 @@ enum class DisconnectReason {
     /** Somebody closed our player, or started a different app. */
     CLOSED,
 
+    /** The Cast SDK reports a stop, but the phone network can also be the cause. Ask the Chromecast. */
+    UNCLEAR,
+
     /** Only for [ConnectMode.JOIN]: the TV is idle. */
     NO_PLAYER,
 }

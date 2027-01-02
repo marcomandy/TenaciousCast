@@ -28,6 +28,8 @@ class FakeCastGateway : CastGateway {
 
     fun lost(id: Int = connectionId) = emit(CastEvent.Disconnected(id, DisconnectReason.LOST, "test"))
 
+    fun unclear(id: Int = connectionId) = emit(CastEvent.Disconnected(id, DisconnectReason.UNCLEAR, "test"))
+
     fun closed(id: Int = connectionId) = emit(CastEvent.Disconnected(id, DisconnectReason.CLOSED, "test"))
 
     fun media(

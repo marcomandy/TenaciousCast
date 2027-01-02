@@ -47,6 +47,8 @@ data class Recovery(
     val attempts: Int = 0,
     val needsReload: Boolean = false,
     val isAutomatic: Boolean = true,
+    /** The user possibly stopped the video. The first reply of the Chromecast decides. */
+    val isStopPossible: Boolean = false,
 )
 
 enum class Timer { RETRY, CONNECT_LIMIT, LOAD_LIMIT, STALL, RELEASE }

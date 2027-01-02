@@ -384,6 +384,7 @@ The app must tell the two cases apart. An app that restarts a video that the use
 | `IDLE` with reason `ERROR` | Failure | Recover |
 | Session suspended, or ended with an error | Failure | Recover |
 | Position does not change for 20 s while it must advance | Failure | Recover |
+| The Cast SDK reports "casting stopped" | Not clear. The SDK also reports this when the phone loses Wi-Fi. | Ask the Chromecast. If it has our video, attach. If it replies and has no player, go to Idle. If it does not reply, recover. |
 | The phone IP address changes | Failure | Load again with the new URL |
 
 Each load has an incremental ID in `customData`. The controller discards events with an old ID. Thus a late message does not cancel a recovery in progress.

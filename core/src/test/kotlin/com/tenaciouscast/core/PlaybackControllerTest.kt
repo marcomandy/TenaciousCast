@@ -518,6 +518,52 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `after an unclear stop, the app attaches if the video still plays`() = test { c ->
+        moving(c, 50_000)
+        emit { unclear() }
+        assertEquals(Phase.RECOVERING, c.now.phase)
+        advanceTimeBy(1_100)
+        assertEquals("connect a JOIN", gateway.calls.last())
+        emit { connected(load = loadId) }
+        emit { media(PlayerState.PLAYING, 52_000) }
+        emit { media(PlayerState.PLAYING, 53_000) }
+        assertEquals(Phase.ACTIVE, c.now.phase)
+        assertFalse(gateway.calls.any { it.startsWith("load") })
+    }
+
+    @Test
+    fun `an unclear stop is a user decision if the Chromecast has no player`() = test { c ->
+        moving(c, 50_000)
+        emit { unclear() }
+        advanceTimeBy(1_100)
+        emit { noPlayer() }
+        assertEquals(Phase.IDLE to EndCause.STOPPED_ON_TV, c.now.phase to c.now.end)
+    }
+
+    @Test
+    fun `an unclear stop is a failure if the Chromecast does not respond`() = test { c ->
+        moving(c, 50_000)
+        emit { unclear() }
+        advanceTimeBy(1_100)
+        emit { lost() }
+        advanceTimeBy(2_100)
+        assertEquals("connect a JOIN_OR_OPEN", gateway.calls.last())
+        emit { connected() }
+        assertEquals(Phase.LOADING, c.now.phase)
+    }
+
+    @Test
+    fun `an unclear stop is a failure if the phone has no network`() = test { c ->
+        moving(c, 50_000)
+        preparer.error = SourceException.Unreachable("The phone has no local address")
+        emit { unclear() }
+        advanceTimeBy(1_100)
+        preparer.error = null
+        advanceTimeBy(2_100)
+        assertEquals("connect a JOIN_OR_OPEN", gateway.calls.last())
+    }
+
+    @Test
     fun `old, duplicate and foreign events have no effect`() = test { c ->
         playing(c)
         val before = c.now
