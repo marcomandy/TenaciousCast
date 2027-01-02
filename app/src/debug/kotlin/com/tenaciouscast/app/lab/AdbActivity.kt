@@ -79,6 +79,7 @@ class AdbActivity : Activity() {
             // Selects a device profile, for example ULTRA. With no "name", the model selects it.
             "profile" -> playback.profile = extras.getString("name")?.let { name -> DeviceProfile.all.first { it.name == name } }
             "dolby" -> playback.cast.devices.setDolby(extras.required("castId"), extras.getBoolean("enabled"))
+            "copy" -> playback.factory.isCopyOn = extras.getBoolean("enabled")
             "connections" -> playback.preparer.connections = extras.getInt("count").coerceIn(1, 4)
             "search" -> playback.cast.devices.search(scanNetwork = true)
             "add" -> AppLog.info("ADB add: ${playback.cast.devices.add(extras.required("host"))?.target?.name}")

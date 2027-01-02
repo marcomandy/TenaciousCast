@@ -71,6 +71,17 @@ class MediaFactoryTest {
     private val x264 = arrayOf("-c:v", "libx264", "-preset", "ultrafast")
 
     @Test
+    fun `a conversion starts again if Android stops the FFmpeg process`() = test {
+        val media = factory.plan(put("a.mkv", *x264, "-c:a", "ac3"), target)
+        ffmpeg.processLosses = 2
+        assertEquals(3_000.0, info(factory.convert(media, isUrgent = true) { }).durationMs!!.toDouble(), 200.0)
+        val other = factory.plan(put("b.mkv", *x264, "-c:a", "ac3"), target)
+        ffmpeg.processLosses = 10
+        assertTrue(expectFailure { factory.convert(other, isUrgent = true) { } } is SourceException.ConversionFailed)
+        assertEquals(3 + 3, ffmpeg.commands.size)
+    }
+
+    @Test
     fun `an audio conversion copies the video and goes to the cache`() = test {
         val video = put("a.mkv", *x264, "-c:a", "ac3")
         val media = factory.plan(video, target)

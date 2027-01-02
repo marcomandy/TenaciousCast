@@ -2,7 +2,7 @@
 
 TenaciousCast is an Android app that casts videos from an SMB1 network drive to a Chromecast. Its primary goal is stability: when you start a video, it plays to the end with no action on the phone.
 
-> **Status:** in development. The app can save drives, browse folders and play a compatible video on a Chromecast. It continues playback after network, drive and process failures. It saves the watched position, plays the next episode and shows a library of movies and series. It does not convert files that are not compatible yet. See [`docs/DESIGN.md`](docs/DESIGN.md).
+> **Status:** in development. The app can save drives, browse folders and play a compatible video on a Chromecast. It continues playback after network, drive and process failures. It saves the watched position, plays the next episode and shows a library of movies and series. It converts files that are not compatible before playback, and prepares the next video during playback. See [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ## Why
 
@@ -33,7 +33,8 @@ The phone must stay on and connected to the same Wi-Fi network as the Chromecast
 
 ## Requirements
 
-- Android 8.0 (API 26) or later.
+- A 64-bit phone with Android 8.0 (API 26) or later.
+- Free space on the phone for converted videos: up to 20 GB. The app always leaves 2 GB free.
 - A network drive with an SMB1 share.
 - A Chromecast, Chromecast Ultra, Chromecast with Google TV or Google TV Streamer on the same network.
 
@@ -43,7 +44,7 @@ SMB1 does not encrypt traffic and is an obsolete protocol. Use TenaciousCast onl
 
 ## Build
 
-Use a JDK 17 or later and the Android SDK. Set `sdk.dir` in `local.properties`. Then run:
+Use a JDK 17 or later and the Android SDK. The tests of `:media` also need the `ffmpeg` program. Set `sdk.dir` in `local.properties`. Then run:
 
 ```bash
 ./gradlew :app:assembleDebug

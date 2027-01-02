@@ -50,7 +50,7 @@ class Playback(
     private val localAddress = { localAddresses(context).firstOrNull() }
     val cast = CastModule(context, scope, AppLog, localAddress) { localHosts(context) }
     private val limits = WorkLimits(context)
-    private val factory = MediaFactory(
+    val factory = MediaFactory(
         scope, drives, analysis, FfmpegClient(context, AppLog), MediaCache(context.filesDir.resolve("converted"), AppLog), AppLog,
         mayWork = { action -> preparer.isBufferGood && limits.permits(action) },
     )

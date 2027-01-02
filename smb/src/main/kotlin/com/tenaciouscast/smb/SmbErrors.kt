@@ -12,6 +12,8 @@ import java.net.UnknownHostException
 
 /** Changes jcifs errors into the common errors. */
 internal object SmbErrors {
+    /** jcifs also uses this general status if the connection broke and the drive sent no status. */
+    private const val UNSUCCESSFUL = 0xC0000001.toInt()
     private const val INVALID_HANDLE = 0xC0000008.toInt()
     private const val NETWORK_NAME_DELETED = 0xC00000C9.toInt()
     private const val FILE_CLOSED = 0xC0000128.toInt()
@@ -23,7 +25,7 @@ internal object SmbErrors {
     private const val WRITE_PROTECTED = 0xC00000A2.toInt()
 
     private val lostConnection = setOf(
-        INVALID_HANDLE, NETWORK_NAME_DELETED, FILE_CLOSED, USER_SESSION_DELETED, CONNECTION_DISCONNECTED,
+        UNSUCCESSFUL, INVALID_HANDLE, NETWORK_NAME_DELETED, FILE_CLOSED, USER_SESSION_DELETED, CONNECTION_DISCONNECTED,
         CONNECTION_RESET, BAD_TREE_ID, BAD_USER_ID,
     )
     private val notFound = setOf(

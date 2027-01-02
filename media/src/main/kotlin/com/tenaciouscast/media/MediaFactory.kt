@@ -54,6 +54,10 @@ class MediaFactory(
         lateinit var job: Deferred<File>
     }
 
+    /** Only for the test lab: a comparison needs playback without the copy. */
+    @Volatile
+    var isCopyOn = true
+
     private val mutex = Mutex()
     private var work: Work? = null
 
@@ -89,21 +93,24 @@ class MediaFactory(
         return info ?: throw input.error ?: SourceException.Unsupported("FFprobe cannot read the file")
     }
 
-    private suspend fun probe(input: MediaInput) = input.use { url -> FfprobeOutput.parse(ffmpeg.probe(FfprobeOutput.ARGUMENTS + url), log) }
+    private suspend fun probe(input: MediaInput) = input.use { url ->
+        FfprobeOutput.parse(withProcess { ffmpeg.probe(FfprobeOutput.ARGUMENTS + url) }, log)
+    }
 
     suspend fun cached(media: PlannedMedia): File? = withContext(Dispatchers.IO) { cache.find(media.key) }
 
     /**
      * A video with a high bitrate needs a copy on the phone, because the path to the Chromecast is slow at its peaks.
-     * Returns null if the copy is not necessary or if the phone has no space.
+     * Returns null if the copy is not necessary or if the phone has no space. [open] gets the size of the read-ahead.
      */
-    suspend fun copy(media: PlannedMedia, remote: MediaContent): CopyingMedia? = withContext(Dispatchers.IO) {
+    suspend fun copy(media: PlannedMedia, open: suspend (readAheadBytes: Int) -> MediaContent): CopyingMedia? = withContext(Dispatchers.IO) {
         val duration = media.info.durationMs ?: return@withContext null
-        if (media.entry.sizeBytes * 8_000 / duration.coerceAtLeast(1) <= COPY_BITRATE) return@withContext null
+        val rate = media.entry.sizeBytes * 1_000 / duration.coerceAtLeast(1)
+        if (!isCopyOn || rate <= COPY_BYTES_PER_SECOND) return@withContext null
         try {
             cache.makeSpace(media.entry.sizeBytes, used + media.key)
             cache.discard(media.key)
-            CopyingMedia(scope, remote, cache.part(media.key), log) { cache.commit(media.key) }.also { it.start() }
+            CopyingMedia(scope, open(CopyingMedia.READ_AHEAD_BYTES), cache.part(media.key), log, rate) { cache.commit(media.key) }.also { it.start() }
         } catch (e: SourceException) {
             log.error("The video plays without a copy on the phone", e)
             null
@@ -188,12 +195,25 @@ class MediaFactory(
         commands.forEachIndexed { index, command ->
             val begin = clock()
             try {
-                return ffmpeg.convert(command) { time -> work.report(time, media.info.durationMs, clock() - begin) }
+                return withProcess { ffmpeg.convert(command) { time -> work.report(time, media.info.durationMs, clock() - begin) } }
             } catch (e: SourceException.ConversionFailed) {
                 if (index == commands.lastIndex) throw e
                 log.error("The hardware decoder failed. The app tries the software decoder", e)
             }
         }
+    }
+
+    /** Android can stop the process if the phone has little memory. */
+    private suspend fun <T> withProcess(block: suspend () -> T): T {
+        repeat(PROCESS_LOSSES) {
+            try {
+                return block()
+            } catch (e: SourceException.ConversionFailed) {
+                if (!e.isProcessLost) throw e
+                log.error("The FFmpeg process is lost. The command starts again", e)
+            }
+        }
+        return block()
     }
 
     private fun Work.report(timeMs: Long, durationMs: Long?, elapsedMs: Long) {
@@ -213,7 +233,7 @@ class MediaFactory(
 
     /** FFmpeg also reports success for an input that ended too early. */
     private suspend fun check(media: PlannedMedia, part: File, inputError: SourceException?) {
-        val result = FfprobeOutput.parse(ffmpeg.probe(FfprobeOutput.ARGUMENTS + part.path), log)
+        val result = FfprobeOutput.parse(withProcess { ffmpeg.probe(FfprobeOutput.ARGUMENTS + part.path) }, log)
             ?: throw SourceException.ConversionFailed("The converted file is not readable")
         if (result.video == null || result.audio.size != (if (media.plan.audioIndex == null) 0 else 1)) {
             throw SourceException.ConversionFailed("The converted file has not all tracks")
@@ -230,7 +250,8 @@ class MediaFactory(
         const val PROBE_BYTES = 2 * 1024 * 1024
         const val NEXT_BYTES = 8 * 1024 * 1024
         const val WAIT_MS = 1_000L
-        const val COPY_BITRATE = 8_000_000L
+        const val PROCESS_LOSSES = 2
+        const val COPY_BYTES_PER_SECOND = 1_000_000L
 
         /** A new start of a long conversion costs more than a long wait. */
         val READ_LIMIT = 10.minutes

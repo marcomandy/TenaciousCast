@@ -12,6 +12,7 @@ class LocalFfmpeg : Ffmpeg {
     val probes = AtomicInteger()
     val commands = mutableListOf<List<String>>()
     var failures = 0
+    var processLosses = 0
 
     override suspend fun probe(arguments: List<String>): String {
         probes.incrementAndGet()
@@ -20,6 +21,7 @@ class LocalFfmpeg : Ffmpeg {
 
     override suspend fun convert(arguments: List<String>, onTime: (Long) -> Unit) {
         commands += arguments
+        if (processLosses-- > 0) throw SourceException.ConversionFailed("test", isProcessLost = true)
         if (failures-- > 0) throw SourceException.ConversionFailed("test")
         val input = arguments.indexOf("-i")
         val decoder = arguments.take(input).indexOf("-c:v")

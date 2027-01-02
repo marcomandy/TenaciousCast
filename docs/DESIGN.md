@@ -124,6 +124,7 @@ interface NetworkSource {
 ```
 
 - Errors use common types: unreachable, access denied, file not found, read-only, and other source error (for example a full disk). jcifs exceptions do not go out of the `:smb` module.
+- An SMB error without an exact cause (status `0xC0000001`) is "unreachable". A drive that goes off can give this error.
 - Only "unreachable" is a temporary error. Retries apply only to temporary errors. A wrong password or a missing file gives an error immediately.
 - Paths are relative to the share and use `/`. An empty path is the root of the share. A path with a `.` or `..` part is not valid.
 - Each `open` uses its own connection. Thus two readers of the same file can read in parallel.
@@ -232,6 +233,7 @@ The average bitrate is not sufficient to decide. In phase 3, a 1080p video with 
 
 - **Condition:** a direct video with an average above 8 Mbit/s. The peaks are not in the file header. A search for them would read the full file before playback.
 - **Copy during playback:** playback starts immediately, and the app copies the video to the cache. SMB alone is faster (5.6 MB/s in the same test), thus the copy stays ahead. The Chromecast reads only from the copy. Thus each byte is read from the drive one time.
+- **The Chromecast has priority.** The copy and the Chromecast use the same Wi-Fi channel. The copy stays only 4 MB ahead until the Chromecast has 10 s of video. Then it stays at most 128 MB ahead. During a pause it has no limit. Its read-ahead in memory is only 2 MB. In the phase 5 tests, a copy with no limit caused more stalls than playback without a copy.
 - **Seek:** the copy continues from the new position. Then it fills the gaps.
 - **Complete copy:** it stays in the cache. The next playback does not need the drive. An incomplete copy is deleted when playback ends.
 - **No space on the phone:** the video plays without a copy.
@@ -261,7 +263,7 @@ For audio only, use `-c:a aac -ac 2 -b:a 192k`. For a full transcode, use the fi
 - Bitrate: 6 Mbit/s for 1080p, 3.5 Mbit/s for 720p and 1.8 Mbit/s for SD.
 - Large videos use the hardware decoder. If it fails, the app tries again one time with the software decoder.
 
-**Process:** FFmpeg runs in its own process, `:media`. The playback service holds a connection to it, thus it has the same priority. A crash of FFmpeg, or a lack of memory, does not stop playback. If FFmpeg does not react to a stop in 5 s, the app closes this process.
+**Process:** FFmpeg runs in its own process, `:media`. The playback service holds a connection to it, thus it has the same priority. A crash of FFmpeg, or a lack of memory, does not stop playback. If FFmpeg does not react to a stop in 5 s, the app closes this process. If Android stops the process, the app starts the same command again, two times at most.
 
 **Read errors:** FFmpeg does not report the cause of a read error, and it can report success for an input that ended too early. Thus the local HTTP server remembers the error of the drive. During a conversion, a read tries again for 10 minutes, because a new start costs more.
 
@@ -768,7 +770,7 @@ Phase 0 decides if the project is possible. It is throwaway code with a minimal 
 | 2. Playback | Service, `:cast`, state machine, `PreparedMedia`, notification, Control screen, Chromecast registry and picker, all discovery channels, `DirectCastGateway` | A compatible file plays to the end with the app closed. Results are in `docs/FASE2.md`. |
 | 3. Recovery | Failure table, stall check, recovery after process kill | All failure tests pass in the test lab, and a 2-hour video plays to the end with the app closed. Results are in `docs/FASE3.md`. |
 | 4. Progress, queue and library | Progress files, movie and series library with filters and "mark as watched", "Continue watching", next episode | Test library gets the expected classification. Filters and "mark as watched" are correct. A series with 2 seasons plays in order. The position stays after reinstall. Results are in `docs/FASE4.md`. |
-| 5. Transcoding | Analysis, profiles of all models, FFmpeg, cache, preparation of the next video | A folder with mixed formats plays with no user action, on an H.264-only model and on a 4K model |
+| 5. Transcoding | Analysis, profiles of all models, FFmpeg, cache, preparation of the next video | A folder with mixed formats plays with no user action, on an H.264-only model and on a 4K model. Results are in `docs/FASE5.md`. The 4K model is not verified yet. |
 | 6. Chromecast switch | Switch sequence, fallback on error, move from Google Home | 20 consecutive switches pass, also between models with different formats |
 | 7. Subtitles | External files, internal text tracks, language selection | A Windows-1252 SRT and an MKV text track show correctly, also after a recovery |
 | 8. Finishing | Settings, Diagnostics, battery, one week of real use | Seven days with no manual action |

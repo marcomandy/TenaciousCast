@@ -69,7 +69,7 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 - Test shares: `tools/testlab/samba.sh start|stop|restart|status`. `videos` is for guests and read-only. `private` and `library` permit writes (user `tester`, password `test-password`).
 - The `:smb` tests delete all files in the lab folder `private`.
 - Toxiproxy: put the official program at `~/.cache/tenaciouscast-lab/toxiproxy-server`. The `:smb` tests start it.
-- Test videos: `tools/testlab/make-videos.sh short|formats|long|library|mixed|all`. `mixed` is a folder with 8 different formats.
+- Test videos: `tools/testlab/make-videos.sh short|formats|long|library|mixed|peaks|sound|all`. `mixed` is a folder with 8 different formats. `peaks.mp4` has two bitrate peaks. `sound` has audible tones.
 - Install: `adb -s <phone> install -r -g app/build/outputs/apk/debug/app-debug.apk` (and `testlab`)
 - Control the app: `adb -s <phone> shell 'am start -n com.tenaciouscast.app/.lab.AdbActivity --es action <action> <extras>'`. `AdbActivity` is only in debug builds. It has no screen. Each result goes to the app log.
 
@@ -87,6 +87,7 @@ Test lab. The lab files are in `~/.cache/tenaciouscast-lab`. Install `PyChromeca
 | `connections` | `--ei count 2` | Number of SMB connections for the next video |
 | `profile` | `--es name ULTRA` | Uses the profile of a different Chromecast model, until the process ends. Without `name`, uses the real model. |
 | `dolby` | `--es castId <id>`, `--ez enabled true` | Same as the Dolby switch in the picker |
+| `copy` | `--ez enabled false` | Disables the copy of videos with a high bitrate, until the process ends |
 | `next`, `autoplay` | `--ez enabled true` for `autoplay` | Next video of the queue, automatic next video |
 | `writes` | `--es share`, `--ez permitted true` | Permits writes on the drive |
 | `root` | `--es share`, `--es path`, `--es kind SERIES` or `MOVIES` | Adds a library root. Without `kind`, removes it. |

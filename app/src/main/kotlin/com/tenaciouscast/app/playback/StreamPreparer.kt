@@ -14,6 +14,7 @@ import com.tenaciouscast.core.PreparedMedia
 import com.tenaciouscast.core.RemoteMedia
 import com.tenaciouscast.core.SourceException
 import com.tenaciouscast.core.VideoFiles
+import com.tenaciouscast.core.VideoRef
 import com.tenaciouscast.media.CopyingMedia
 import com.tenaciouscast.media.FileMedia
 import com.tenaciouscast.media.MediaFactory
@@ -95,12 +96,9 @@ class StreamPreparer(
         val planned = factory.plan(request.video, settings(request.target), request.minimum)
         factory.keep(planned, nextPlanned)
         val file = if (planned.plan.action == MediaAction.DIRECT) factory.cached(planned) else factory.convert(planned, isUrgent = true, onProgress)
-        val remote = if (file != null) null else {
-            RemoteMedia.open(drives.source(request.video.driveId), request.video.path, log, connections).also { media = it }
-        }
-        val copy = remote?.let { factory.copy(planned, it) }
+        val copy = if (file != null) null else factory.copy(planned) { open(request.video, it) }
         val opened = Current(request.target.castId, planned, file, copy).also { current = it }
-        val content: MediaContent = copy ?: remote ?: FileMedia(file!!)
+        val content: MediaContent = copy ?: file?.let { FileMedia(it) } ?: open(request.video)
         // A new video has a new token.
         val next = (if (key == null) MediaServer(log) else MediaServer(log, key.token)).also { server = it }
         try {
@@ -112,6 +110,11 @@ class StreamPreparer(
         restored = null
         log.info("Video ready: action=${planned.plan.action} size=${content.size} isCopying=${copy != null} isCached=${file != null} connections=$connections")
         return prepared(request, opened, next, host)
+    }
+
+    private suspend fun open(video: VideoRef, readAheadBytes: Int = READ_AHEAD_BYTES): RemoteMedia {
+        media?.close()
+        return RemoteMedia.open(drives.source(video.driveId), video.path, log, connections, readAheadBytes).also { media = it }
     }
 
     /** Throws if the drive does not respond. Returns false if the video must be opened again. */
@@ -182,6 +185,7 @@ class StreamPreparer(
 
     private companion object {
         const val VIDEO_ID = "0"
+        const val READ_AHEAD_BYTES = 32 * 1024 * 1024
         const val NEXT_DELAY_MS = 10_000L
         const val NEXT_RETRY_MS = 60_000L
     }

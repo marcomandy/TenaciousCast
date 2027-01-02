@@ -18,7 +18,7 @@ sealed class SourceException(message: String, cause: Throwable?) : IOException(m
     /** The phone has no space for the converted file. */
     class NoSpace(message: String) : SourceException(message, null)
 
-    /** FFmpeg failed. The drive is not the cause. */
-    class ConversionFailed(message: String, cause: Throwable? = null) : SourceException(message, cause)
+    /** FFmpeg failed. The drive is not the cause. If Android stopped the process, [isProcessLost] is true. */
+    class ConversionFailed(message: String, cause: Throwable? = null, val isProcessLost: Boolean = false) : SourceException(message, cause)
     class Other(message: String, cause: Throwable? = null) : SourceException(message, cause)
 }

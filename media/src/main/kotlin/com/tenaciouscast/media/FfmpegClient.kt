@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Uses [FfmpegService] in the process `:media`. One command runs at a time. */
 class FfmpegClient(private val context: Context, private val log: Log) : Ffmpeg {
-    private class Result(val isSuccess: Boolean, val output: String)
+    private class Result(val isSuccess: Boolean, val output: String, val isProcessLost: Boolean = false)
 
     private val mutex = Mutex()
 
@@ -44,7 +44,7 @@ class FfmpegClient(private val context: Context, private val log: Log) : Ffmpeg 
                 }
 
                 override fun onServiceDisconnected(name: ComponentName) {
-                    result.complete(Result(false, "The FFmpeg process stopped"))
+                    result.complete(Result(false, "The FFmpeg process stopped", isProcessLost = true))
                 }
             }
             val replies = Messenger(object : Handler(Looper.getMainLooper()) {
@@ -71,7 +71,7 @@ class FfmpegClient(private val context: Context, private val log: Log) : Ffmpeg 
                     putBoolean(FfmpegService.IS_PROBE, isProbe)
                 }
                 val end = result.await()
-                if (!end.isSuccess) throw SourceException.ConversionFailed("FFmpeg failed: ${withoutToken(end.output)}")
+                if (!end.isSuccess) throw SourceException.ConversionFailed("FFmpeg failed: ${withoutToken(end.output)}", isProcessLost = end.isProcessLost)
                 end.output
             } finally {
                 withContext(NonCancellable) {
@@ -96,7 +96,7 @@ class FfmpegClient(private val context: Context, private val log: Log) : Ffmpeg 
     private fun Messenger.send(what: Int, replies: Messenger? = null, fill: Bundle.() -> Unit = {}) = try {
         send(Message.obtain(null, what).also { it.data = Bundle().apply(fill); it.replyTo = replies })
     } catch (e: RemoteException) {
-        throw SourceException.ConversionFailed("The FFmpeg process stopped", e)
+        throw SourceException.ConversionFailed("The FFmpeg process stopped", e, isProcessLost = true)
     }
 
     private companion object {

@@ -13,11 +13,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +93,32 @@ class CopyingMediaTest {
         assertArrayEquals(pattern(30L * block, block), end.await())
         done.await()
         assertTrue("reads ${remote.reads}", remote.reads.indexOf(30) < remote.reads.indexOf(20))
+        media.close()
+    }
+
+    @Test
+    fun `the copy gives the network to a reader that has an empty buffer`() = test {
+        val remote = Remote()
+        val isPaused = CompletableDeferred<Unit>()
+        // 40 blocks in 40 s. The time of this test is very short. Thus the reader needs 10 more blocks.
+        val media = CopyingMedia(scope, remote, file, ListLog(), bytesPerSecond = block.toLong()) { done.complete(Unit) }
+        // The first request of the reader starts the copy. Before it, the copy has no limit.
+        var highest = 0
+        val reader = async(Dispatchers.Default) {
+            var index = 0
+            media.stream(0, size - 1) {
+                delay(30)
+                if (index < 8) highest = maxOf(highest, remote.reads.size - index)
+                if (index++ == 9) isPaused.await()
+            }
+        }
+        delay(200)
+        assertTrue("ahead=$highest", highest <= 12)
+        assertFalse(done.isCompleted)
+        // A reader that stops to read has a full buffer. Thus the copy continues.
+        done.await()
+        isPaused.complete(Unit)
+        reader.await()
         media.close()
     }
 

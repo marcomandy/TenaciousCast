@@ -88,12 +88,51 @@ make_mixed() {
   mixed "08 wmv.wmv" 640x480 25 -c:v wmv2 -pix_fmt yuv420p -b:v 1500k -c:a wmav2 -ac 2
 }
 
+# A tone of 440 Hz in different sound formats, for the listening test. Set the TV volume low first.
+make_sound() {
+  local root="$OUT/sound" n=0 item
+  mkdir -p "$root"
+  for item in "aac -ac 1 -c:a aac" "aac51 -ac 6 -c:a aac" "ac3 -ac 1 -c:a ac3" "ac351 -ac 6 -c:a ac3" \
+    "eac3 -ac 1 -c:a eac3" "dts -ac 1 -strict -2 -c:a dca" "mp3 -ac 1 -c:a libmp3lame" "flac -ac 1 -c:a flac"; do
+    set -- $item
+    local name="$1"
+    shift
+    n=$((n + 1))
+    [ -f "$root/0$n $name.mkv" ] && continue
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+      -t 40 -vf "drawtext=font=monospace:text='$name':fontsize=150:fontcolor=white:box=1:boxcolor=black:x=(w-tw)/2:y=(h-th)/2,format=yuv420p" \
+      -c:v libx264 -preset ultrafast -b:v 3M "$@" "$root/0$n $name.mkv"
+  done
+}
+
+# Average 10 Mbit/s, with two peaks of 31 Mbit/s for 10 s, as in the real video of the phase 3 tests.
+make_peaks() {
+  [ -f "$OUT/peaks.mp4" ] && return
+  local part n=0 list="$OUT/peaks.txt"
+  : > "$list"
+  for part in "60 6M" "10 31M" "40 6M" "10 31M" "10 6M"; do
+    set -- $part
+    n=$((n + 1))
+    # Noise needs the full bitrate.
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=1920x1080:rate=30" -f lavfi -i "anullsrc=r=48000:cl=stereo" \
+      -vf "noise=alls=40:allf=t,drawtext=font=monospace:text='part $n %{pts\:hms}':fontsize=120:fontcolor=white:box=1:boxcolor=black:x=(w-tw)/2:y=(h-th)/2,format=yuv420p" \
+      -t "$1" -c:v libx264 -preset ultrafast -g 60 -b:v "$2" -minrate "$2" -maxrate "$2" -bufsize "$2" -x264-params nal-hrd=cbr \
+      -c:a aac -b:a 128k "$OUT/peaks-$n.ts"
+    echo "file 'peaks-$n.ts'" >> "$list"
+  done
+  ffmpeg -hide_banner -loglevel error -y -f concat -i "$list" -c copy -bsf:a aac_adtstoasc -movflags +faststart "$OUT/peaks.part.mp4"
+  mv "$OUT/peaks.part.mp4" "$OUT/peaks.mp4"
+  rm "$OUT"/peaks-?.ts "$list"
+}
+
 case "${1:-all}" in
   short) make_mp4 short.mp4 600 8M +faststart; make_mp4 moov-at-end.mp4 120 8M 0 ;;
   long) make_mp4 long.mp4 7500 5M +faststart ;;
   formats) make_formats ;;
   library) make_library ;;
   mixed) make_mixed ;;
-  all) "$0" short; "$0" formats; "$0" long; "$0" library; "$0" mixed ;;
-  *) echo "Usage: $0 short|formats|long|library|mixed|all" >&2; exit 2 ;;
+  peaks) make_peaks ;;
+  sound) make_sound ;;
+  all) "$0" short; "$0" formats; "$0" long; "$0" library; "$0" mixed; "$0" peaks; "$0" sound ;;
+  *) echo "Usage: $0 short|formats|long|library|mixed|peaks|sound|all" >&2; exit 2 ;;
 esac
